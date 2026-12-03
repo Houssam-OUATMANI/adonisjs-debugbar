@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { Edge } from 'edge.js'
 import { Debugbar } from '../src/debugbar.js'
+import { hookEdgeInstance, hookEdgeView } from '../src/hooks/runtime_hooks.js'
 import DebugbarMiddleware from '../src/middleware/debugbar_middleware.js'
 import { MemoryStorage } from '../src/storage/memory_storage.js'
 import { injectDebugbarIntoHtml, renderDebugbarHtml } from '../src/ui/render_script.js'
@@ -325,5 +330,82 @@ describe('UI Renderer & Middleware', () => {
     assert.equal(saved.views.find((v) => v.kind === 'layout')?.template, 'layouts/auth')
     assert.equal(saved.views.filter((v) => v.kind === 'component').length, 3)
     assert.equal(saved.views.find((v) => v.kind === 'partial')?.template, 'partials/navbar')
+  })
+
+  it('captures real Edge.js v6 fragmented views with @layouts.auth, @form, and @!button', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adonis-debugbar-edge-'))
+    try {
+      mkdirSync(join(dir, 'components', 'layouts'), { recursive: true })
+      mkdirSync(join(dir, 'components', 'form'), { recursive: true })
+      mkdirSync(join(dir, 'pages'), { recursive: true })
+
+      writeFileSync(
+        join(dir, 'components', 'layouts', 'auth.edge'),
+        '<html><body><main>{{{ await $slots.main() }}}</main></body></html>'
+      )
+      writeFileSync(
+        join(dir, 'components', 'form', 'index.edge'),
+        '<form>{{{ await $slots.main() }}}</form>'
+      )
+      writeFileSync(join(dir, 'components', 'button.edge'), '<button>{{ text }}</button>')
+      writeFileSync(
+        join(dir, 'pages', 'login.edge'),
+        '@layouts.auth()\n@form()\n@!button({ text: "Sign in" })\n@end\n@end'
+      )
+
+      const edge = Edge.create()
+      edge.mount(dir)
+
+      const debugbar = new Debugbar({ enabled: true })
+      hookEdgeInstance(edge, debugbar)
+
+      const renderer = edge.createRenderer()
+      renderer.share({ appName: 'AdonisJS 7' })
+      hookEdgeView(renderer, debugbar)
+
+      const active = debugbar.createRequestContext()
+      let html = ''
+      const profile = await debugbar.tracker.run(active, async () => {
+        html = await renderer.render('pages/login', { title: 'Welcome', password: 'secret' })
+        return debugbar.finalizeRequest(
+          {
+            request: {
+              method: () => 'GET',
+              url: () => '/login',
+              headers: () => ({}),
+              qs: () => ({}),
+              params: () => ({}),
+              body: () => undefined,
+              ip: () => '127.0.0.1',
+              cookiesList: () => ({}),
+            },
+            response: {
+              getStatus: () => 200,
+              getHeaders: () => ({}),
+              getHeader: () => undefined,
+            },
+          } as any,
+          active
+        )
+      })
+
+      assert.ok(html.includes('<form><button>Sign in</button></form>'))
+      const mainView = profile.views.find((v) => v.kind === 'view')!
+      assert.equal(mainView.template, 'pages/login')
+      assert.equal(mainView.data?.appName, 'AdonisJS 7')
+      assert.equal(mainView.data?.title, 'Welcome')
+      assert.equal(mainView.data?.password, '********')
+      assert.ok(mainView.resolvedPath?.endsWith('login.edge'))
+
+      const layout = profile.views.find((v) => v.kind === 'layout')
+      assert.equal(layout?.template, 'components/layouts/auth')
+      assert.ok(layout?.resolvedPath?.endsWith('auth.edge'))
+
+      const components = profile.views.filter((v) => v.kind === 'component').map((v) => v.template)
+      assert.ok(components.includes('components/form/index'))
+      assert.ok(components.includes('components/button'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

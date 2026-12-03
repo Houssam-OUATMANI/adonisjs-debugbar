@@ -268,16 +268,30 @@ export class Debugbar {
 
     let inheritedResolvedPath = resolvedPath
 
-    // If the top-level view is recorded after its compiler/loader entry, upgrade it cleanly
+    // If the top-level view or compiler entry is recorded after loader.resolve, merge cleanly
+    const normalizedTpl = template.replace(/\\/g, '/')
+    const existingIdx = active.views.findIndex(
+      (v) =>
+        v.template === template ||
+        (v.resolvedPath &&
+          (v.resolvedPath.replace(/\\/g, '/').endsWith(`/${normalizedTpl}.edge`) ||
+            v.resolvedPath.replace(/\\/g, '/').endsWith(`/${normalizedTpl}`)))
+    )
+
     if (kind === 'view') {
-      const existingIdx = active.views.findIndex(
-        (v) => v.template === template && v.kind !== 'view'
-      )
       if (existingIdx !== -1) {
         inheritedResolvedPath = inheritedResolvedPath ?? active.views[existingIdx].resolvedPath
         active.views.splice(existingIdx, 1)
       }
-    } else if (active.views.some((v) => v.template === template)) {
+    } else if (existingIdx !== -1) {
+      const existing = active.views[existingIdx]
+      if (!template.includes('\\') && !template.includes(':\\') && existing.template !== template) {
+        existing.resolvedPath = existing.resolvedPath ?? existing.template
+        existing.template = template
+      }
+      if (inheritedResolvedPath && !existing.resolvedPath) {
+        existing.resolvedPath = inheritedResolvedPath
+      }
       return
     }
 
