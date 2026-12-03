@@ -1,6 +1,6 @@
 import type { ApplicationService } from '@adonisjs/core/types'
 import { Debugbar } from '../src/debugbar.js'
-import { hookLogger } from '../src/hooks/runtime_hooks.js'
+import { hookEdgeInstance, hookLogger } from '../src/hooks/runtime_hooks.js'
 import type { DebugbarConfig, RequestProfile } from '../src/types.js'
 import { renderDebugbarHtml } from '../src/ui/render_script.js'
 
@@ -42,6 +42,15 @@ export default class DebugbarProvider {
       hookLogger(logger, debugbar)
     } catch {
       // Logger binding may not be present in minimal setups
+    }
+
+    try {
+      const edgeModule = await import('edge.js')
+      if (edgeModule?.default) {
+        hookEdgeInstance(edgeModule.default, debugbar)
+      }
+    } catch {
+      // Edge.js may not be installed in API-only apps
     }
 
     const router = await this.appService.container.make('router')

@@ -3,6 +3,7 @@ import type { LogLevel, ViewKind } from '../types.js'
 
 const LOGGER_HOOKED = Symbol.for('adonis-debugbar.loggerHooked')
 const VIEW_HOOKED = Symbol.for('adonis-debugbar.viewHooked')
+const EDGE_HOOKED = Symbol.for('adonis-debugbar.edgeHooked')
 const LOADER_HOOKED = Symbol.for('adonis-debugbar.loaderHooked')
 const COMPILER_HOOKED = Symbol.for('adonis-debugbar.compilerHooked')
 const INERTIA_HOOKED = Symbol.for('adonis-debugbar.inertiaHooked')
@@ -111,7 +112,7 @@ function hookEdgeCompiler(compiler: any, debugbar: Debugbar): void {
 }
 
 /**
- * Wraps Edge's loader.resolve so layouts, components, and partials are captured.
+ * Wraps Edge's loader.resolve so resolved disk paths are attached to views/components.
  */
 function hookEdgeLoader(loader: any, debugbar: Debugbar): void {
   if (!loader || typeof loader !== 'object' || loader[LOADER_HOOKED]) {
@@ -127,21 +128,12 @@ function hookEdgeLoader(loader: any, debugbar: Debugbar): void {
       try {
         const durationMs =
           Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        const name = String(templatePath)
+        const rawPath = String(templatePath)
         const resolvedPath =
           result && typeof result === 'object' && result.templatePath
             ? String(result.templatePath)
-            : typeof result === 'string'
-              ? result
-              : undefined
-        debugbar.recordView(
-          name,
-          undefined,
-          durationMs,
-          'edge',
-          classifyEdgeTemplate(name),
-          resolvedPath
-        )
+            : rawPath
+        debugbar.attachEdgeResolvedPath(rawPath, resolvedPath, durationMs)
       } catch {
         // Ignore hook errors
       }
@@ -151,31 +143,56 @@ function hookEdgeLoader(loader: any, debugbar: Debugbar): void {
 }
 
 /**
- * Wraps `ctx.view` (Edge.js) to capture rendered template names, layouts, components,
- * shared locals, state data, and duration.
+ * Hooks the global Edge instance (`import edge from 'edge.js'`) so all layouts,
+ * components, and partials are captured even when EdgeRenderer uses private fields.
+ */
+export function hookEdgeInstance(edgeInstance: any, debugbar: Debugbar): void {
+  if (!edgeInstance || typeof edgeInstance !== 'object' || edgeInstance[EDGE_HOOKED]) {
+    return
+  }
+  edgeInstance[EDGE_HOOKED] = true
+
+  if (edgeInstance.loader) {
+    hookEdgeLoader(edgeInstance.loader, debugbar)
+  }
+  if (edgeInstance.asyncCompiler) {
+    hookEdgeCompiler(edgeInstance.asyncCompiler, debugbar)
+  }
+  if (edgeInstance.compiler) {
+    hookEdgeCompiler(edgeInstance.compiler, debugbar)
+  }
+}
+
+/**
+ * Wraps `ctx.view` (EdgeRenderer) to capture rendered template names,
+ * shared state (`getState()`), and render duration.
  */
 export function hookEdgeView(view: any, debugbar: Debugbar): void {
   if (!view || typeof view !== 'object') {
     return
   }
 
-  // Hook the underlying Edge loader & compilers (layouts, components, partials)
-  const edgeInstance = view.edge ?? view.renderer?.edge ?? view
-  const loader = edgeInstance?.loader ?? view.loader
-  if (loader) {
-    hookEdgeLoader(loader, debugbar)
-  }
-  if (edgeInstance?.asyncCompiler) {
-    hookEdgeCompiler(edgeInstance.asyncCompiler, debugbar)
-  }
-  if (edgeInstance?.compiler) {
-    hookEdgeCompiler(edgeInstance.compiler, debugbar)
-  }
+  // Also hook if a custom/mocked view exposes `.edge` or `.loader`
+  if (view.edge) hookEdgeInstance(view.edge, debugbar)
+  if (view.renderer?.edge) hookEdgeInstance(view.renderer.edge, debugbar)
+  if (view.loader) hookEdgeLoader(view.loader, debugbar)
 
   if (view[VIEW_HOOKED]) {
     return
   }
   view[VIEW_HOOKED] = true
+
+  const collectState = (state?: Record<string, unknown>) => {
+    const shared =
+      typeof view.getState === 'function'
+        ? view.getState()
+        : view.locals && typeof view.locals === 'object'
+          ? view.locals
+          : undefined
+    return shared && typeof shared === 'object'
+      ? { ...shared, ...(state ?? {}) }
+      : state
+  }
 
   if (typeof view.render === 'function') {
     const originalRender = view.render
@@ -185,11 +202,7 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
         return await originalRender.apply(this, arguments)
       } finally {
         const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        const mergedData =
-          view.locals && typeof view.locals === 'object'
-            ? { ...view.locals, ...(state ?? {}) }
-            : state
-        debugbar.recordView(String(template), mergedData, durationMs, 'edge', 'view')
+        debugbar.recordView(String(template), collectState(state), durationMs, 'edge', 'view')
       }
     }
   }
@@ -202,11 +215,7 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
         return originalRenderSync.apply(this, arguments)
       } finally {
         const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        const mergedData =
-          view.locals && typeof view.locals === 'object'
-            ? { ...view.locals, ...(state ?? {}) }
-            : state
-        debugbar.recordView(String(template), mergedData, durationMs, 'edge', 'view')
+        debugbar.recordView(String(template), collectState(state), durationMs, 'edge', 'view')
       }
     }
   }

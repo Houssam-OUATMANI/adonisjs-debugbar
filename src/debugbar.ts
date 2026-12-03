@@ -266,11 +266,18 @@ export class Debugbar {
     const active = this.tracker.getCurrent()
     if (!active) return
 
-    // Avoid duplicate loader entry for the exact same top-level template when already recorded
-    if (
-      kind !== 'view' &&
-      active.views.some((v) => v.template === template && v.kind === kind)
-    ) {
+    let inheritedResolvedPath = resolvedPath
+
+    // If the top-level view is recorded after its compiler/loader entry, upgrade it cleanly
+    if (kind === 'view') {
+      const existingIdx = active.views.findIndex(
+        (v) => v.template === template && v.kind !== 'view'
+      )
+      if (existingIdx !== -1) {
+        inheritedResolvedPath = inheritedResolvedPath ?? active.views[existingIdx].resolvedPath
+        active.views.splice(existingIdx, 1)
+      }
+    } else if (active.views.some((v) => v.template === template)) {
       return
     }
 
@@ -279,14 +286,14 @@ export class Debugbar {
       engine,
       kind,
       template,
-      resolvedPath,
+      resolvedPath: inheritedResolvedPath,
       durationMs: Math.round(durationMs * 100) / 100,
       data: data ? (maskSensitiveData(data, this.config.maskKeys) as Record<string, unknown>) : undefined,
       timestamp: Date.now(),
     }
-    active.views.push(entry)
 
     if (kind === 'view') {
+      active.views.unshift(entry)
       active.timeline.push({
         id: entry.id,
         name: `${engine}:${template}`,
@@ -295,7 +302,41 @@ export class Debugbar {
         startOffsetMs: Math.max(0, this.tracker.elapsedMs(active) - entry.durationMs),
         durationMs: entry.durationMs,
       })
+    } else {
+      active.views.push(entry)
     }
+  }
+
+  /**
+   * Attaches a resolved disk path from Edge's loader to an existing view/component entry,
+   * or records it if not yet tracked.
+   */
+  attachEdgeResolvedPath(rawTemplatePath: string, resolvedPath: string, durationMs = 0): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const normalizedResolved = resolvedPath.replace(/\\/g, '/')
+    const match = active.views.find(
+      (v) =>
+        v.template === rawTemplatePath ||
+        normalizedResolved.endsWith(`/${v.template}.edge`) ||
+        normalizedResolved.endsWith(`/${v.template}`)
+    )
+
+    if (match) {
+      match.resolvedPath = resolvedPath
+      return
+    }
+
+    // Fallback when loader.resolve was called directly without asyncCompiler.compile
+    const normalizedKind =
+      normalizedResolved.includes('layout')
+        ? 'layout'
+        : normalizedResolved.includes('partial') || normalizedResolved.includes('include')
+          ? 'partial'
+          : 'component'
+    this.recordView(rawTemplatePath, undefined, durationMs, 'edge', normalizedKind, resolvedPath)
   }
 
   /**

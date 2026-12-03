@@ -70,6 +70,7 @@
   "devDependencies": {
     "@adonisjs/core": "^7.7.2",
     "@types/node": "^24.0.0",
+    "edge.js": "^6.5.1",
     "typescript": "^5.8.2"
   }
 }
