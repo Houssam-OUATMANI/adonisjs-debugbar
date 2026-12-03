@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import type { Debugbar } from '../debugbar.js'
+import { hookEdgeView, hookInertia, hookLogger } from '../hooks/runtime_hooks.js'
 import { injectDebugbarIntoHtml, renderDebugbarHtml } from '../ui/render_script.js'
 
 /**
@@ -24,6 +25,10 @@ export default class DebugbarMiddleware {
     }
 
     const activeCtx = debugbar.createRequestContext()
+
+    hookLogger((ctx as any).logger, debugbar)
+    hookEdgeView((ctx as any).view, debugbar)
+    hookInertia((ctx as any).inertia, debugbar)
 
     return debugbar.tracker.run(activeCtx, async () => {
       try {

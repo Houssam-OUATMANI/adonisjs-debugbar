@@ -497,6 +497,7 @@ export const DEBUGBAR_STYLES = `
 }
 
 .adb-tl-bar.sql { background: var(--adb-cyan); }
+.adb-tl-bar.view { background: #a855f7; }
 .adb-tl-bar.custom { background: var(--adb-green); }
 .adb-tl-bar.event { background: var(--adb-amber); }
 

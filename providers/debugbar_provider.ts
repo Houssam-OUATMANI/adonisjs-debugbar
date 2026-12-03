@@ -1,5 +1,6 @@
 import type { ApplicationService } from '@adonisjs/core/types'
 import { Debugbar } from '../src/debugbar.js'
+import { hookLogger } from '../src/hooks/runtime_hooks.js'
 import type { DebugbarConfig, RequestProfile } from '../src/types.js'
 import { renderDebugbarHtml } from '../src/ui/render_script.js'
 
@@ -35,6 +36,13 @@ export default class DebugbarProvider {
 
     const emitter = await this.appService.container.make('emitter')
     debugbar.hookEmitter(emitter as any)
+
+    try {
+      const logger = await this.appService.container.make('logger')
+      hookLogger(logger, debugbar)
+    } catch {
+      // Logger binding may not be present in minimal setups
+    }
 
     const router = await this.appService.container.make('router')
     const prefix = debugbar.config.routePrefix
@@ -111,6 +119,8 @@ function createEmptyProfile(): RequestProfile {
     timeline: [],
     events: [],
     routes: [],
+    views: [],
+    mails: [],
     validation: { count: 0, source: 'none', errors: [] },
     app: {
       nodeVersion: process.version,

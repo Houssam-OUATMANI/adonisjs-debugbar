@@ -4,9 +4,11 @@ import type {
   EventEntry,
   ExceptionData,
   LogEntry,
+  MailEntry,
   SqlQueryEntry,
   TimelineSpan,
   ValidationErrorEntry,
+  ViewEntry,
 } from '../types.js'
 
 export interface ActiveRequestContext {
@@ -17,6 +19,8 @@ export interface ActiveRequestContext {
   logs: LogEntry[]
   timeline: TimelineSpan[]
   events: EventEntry[]
+  views: ViewEntry[]
+  mails: MailEntry[]
   activeMeasures: Map<string, ActiveMeasure>
   validationErrors: ValidationErrorEntry[]
   validationSource?: 'exception' | 'flash' | 'manual'

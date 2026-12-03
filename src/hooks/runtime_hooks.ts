@@ -1,0 +1,158 @@
+import type { Debugbar } from '../debugbar.js'
+import type { LogLevel } from '../types.js'
+
+const LOGGER_HOOKED = Symbol.for('adonis-debugbar.loggerHooked')
+const VIEW_HOOKED = Symbol.for('adonis-debugbar.viewHooked')
+const INERTIA_HOOKED = Symbol.for('adonis-debugbar.inertiaHooked')
+
+const LOG_LEVEL_MAP: Record<string, LogLevel> = {
+  trace: 'debug',
+  debug: 'debug',
+  info: 'info',
+  warn: 'warn',
+  error: 'error',
+  fatal: 'fatal',
+}
+
+/**
+ * Wraps an AdonisJS / Pino logger instance so logs emitted during an HTTP request
+ * are automatically captured in the active debugbar request context.
+ */
+export function hookLogger(logger: any, debugbar: Debugbar): void {
+  if (!logger || typeof logger !== 'object' || logger[LOGGER_HOOKED]) {
+    return
+  }
+  logger[LOGGER_HOOKED] = true
+
+  for (const method of Object.keys(LOG_LEVEL_MAP)) {
+    const original = logger[method]
+    if (typeof original !== 'function') continue
+
+    logger[method] = function patchedLog(...args: unknown[]) {
+      try {
+        const level = LOG_LEVEL_MAP[method] ?? 'info'
+        const { message, context } = parsePinoArgs(args)
+        if (message) {
+          debugbar.log(level, message, context)
+        }
+      } catch {
+        // Never break host logging
+      }
+      return original.apply(this, args)
+    }
+  }
+}
+
+function parsePinoArgs(args: unknown[]): { message: string; context?: Record<string, unknown> } {
+  if (args.length === 0) return { message: '' }
+
+  const [first, second] = args
+  if (typeof first === 'string') {
+    return {
+      message: first,
+      context:
+        second && typeof second === 'object' ? (second as Record<string, unknown>) : undefined,
+    }
+  }
+
+  if (first && typeof first === 'object') {
+    const obj = first as Record<string, unknown>
+    const message = typeof second === 'string' ? second : String(obj.msg ?? obj.message ?? 'Log')
+    return {
+      message,
+      context: obj,
+    }
+  }
+
+  return { message: String(first) }
+}
+
+/**
+ * Wraps `ctx.view` (Edge.js) to capture rendered template names, state data, and duration.
+ */
+export function hookEdgeView(view: any, debugbar: Debugbar): void {
+  if (!view || typeof view !== 'object' || view[VIEW_HOOKED]) {
+    return
+  }
+  view[VIEW_HOOKED] = true
+
+  if (typeof view.render === 'function') {
+    const originalRender = view.render
+    view.render = async function patchedRender(template: string, state?: Record<string, unknown>) {
+      const start = process.hrtime.bigint()
+      try {
+        return await originalRender.apply(this, arguments)
+      } finally {
+        const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
+        debugbar.recordView(String(template), state, durationMs, 'edge')
+      }
+    }
+  }
+
+  if (typeof view.renderSync === 'function') {
+    const originalRenderSync = view.renderSync
+    view.renderSync = function patchedRenderSync(template: string, state?: Record<string, unknown>) {
+      const start = process.hrtime.bigint()
+      try {
+        return originalRenderSync.apply(this, arguments)
+      } finally {
+        const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
+        debugbar.recordView(String(template), state, durationMs, 'edge')
+      }
+    }
+  }
+}
+
+/**
+ * Wraps `ctx.inertia` (if @adonisjs/inertia is installed) to capture rendered components & props.
+ */
+export function hookInertia(inertia: any, debugbar: Debugbar): void {
+  if (!inertia || typeof inertia !== 'object' || inertia[INERTIA_HOOKED]) {
+    return
+  }
+  inertia[INERTIA_HOOKED] = true
+
+  if (typeof inertia.render === 'function') {
+    const originalRender = inertia.render
+    inertia.render = async function patchedInertiaRender(
+      component: string,
+      props?: Record<string, unknown>
+    ) {
+      const start = process.hrtime.bigint()
+      try {
+        return await originalRender.apply(this, arguments)
+      } finally {
+        const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
+        debugbar.recordView(String(component), props, durationMs, 'inertia')
+      }
+    }
+  }
+}
+
+/**
+ * Extracts the first application-level stack frame (ignoring node internals, node_modules, and adonis-debugbar).
+ */
+export function extractAppCaller(): string | undefined {
+  const stack = new Error().stack
+  if (!stack) return undefined
+
+  const lines = stack.split('\n').slice(1)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (
+      !line ||
+      line.includes('node:internal') ||
+      line.includes('node_modules') ||
+      line.includes('adonis-debugbar') ||
+      line.includes('src/debugbar.') ||
+      line.includes('build/src/debugbar.')
+    ) {
+      continue
+    }
+    const match = line.match(/\((.+)\)$/) ?? line.match(/at\s+(.+)$/)
+    if (match?.[1]) {
+      return match[1].replace(/^file:\/\/\//, '')
+    }
+  }
+  return undefined
+}

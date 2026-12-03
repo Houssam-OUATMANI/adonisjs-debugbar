@@ -75,9 +75,31 @@ export interface SqlQueryEntry {
   connection: string
   method?: string
   model?: string
+  caller?: string
   isSlow: boolean
   isDuplicate: boolean
   duplicateCount?: number
+  timestamp: number
+}
+
+export interface ViewEntry {
+  id: string
+  engine: 'edge' | 'inertia' | 'custom'
+  template: string
+  durationMs: number
+  data?: Record<string, unknown>
+  timestamp: number
+}
+
+export interface MailEntry {
+  id: string
+  mailer?: string
+  from?: string
+  to: string[]
+  subject: string
+  html?: string
+  text?: string
+  status: 'sending' | 'sent'
   timestamp: number
 }
 
@@ -196,6 +218,8 @@ export interface RequestProfile {
   timeline: TimelineSpan[]
   events: EventEntry[]
   routes: RouteInfo[]
+  views: ViewEntry[]
+  mails: MailEntry[]
   validation: ValidationData
   exception?: ExceptionData
   app: {
@@ -218,6 +242,8 @@ export interface RequestSummary {
   queryCount: number
   duplicateQueryCount: number
   logCount: number
+  viewCount: number
+  mailCount: number
   validationErrorCount: number
   hasException: boolean
   routePattern?: string

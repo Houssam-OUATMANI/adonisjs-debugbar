@@ -324,6 +324,7 @@ export function renderDebugbarHtml(
               </div>
             </div>
             <div class="adb-sql-code">\${this.highlightSql(q.sql)}</div>
+            \${q.caller ? '<div style="margin-top:5px;font-size:11px;color:var(--adb-text-dim)">Caller: <code>' + this.esc(q.caller) + '</code></div>' : ''}
             \${q.bindings && q.bindings.length ? '<div style="margin-top:6px;font-size:11px;color:var(--adb-text-muted)">Bindings: <code>' + this.esc(JSON.stringify(q.bindings)) + '</code></div>' : ''}
           </div>
         \`).join('') : '<div class="adb-empty">No SQL queries captured for this request.</div>'}
@@ -432,6 +433,51 @@ export function renderDebugbarHtml(
         '</tbody></table></div>';
     }
 
+    renderViews(p) {
+      const views = p.views || [];
+      if (!views.length) {
+        return '<div class="adb-empty">No Edge or Inertia views rendered during this request.</div>';
+      }
+      return views.map((v, idx) => \`
+        <div class="adb-section">
+          <div class="adb-section-title">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="adb-badge adb-badge-indigo">#\${idx + 1}</span>
+              <span class="adb-badge adb-badge-cyan">\${this.esc(v.engine.toUpperCase())}</span>
+              <span>\${this.esc(v.template)}</span>
+            </div>
+            <span style="color:var(--adb-text-muted)">\${v.durationMs} ms</span>
+          </div>
+          \${v.data ? '<pre class="adb-pre">' + this.esc(JSON.stringify(v.data, null, 2)) + '</pre>' : '<div class="adb-empty">No template state passed</div>'}
+        </div>
+      \`).join('');
+    }
+
+    renderMails(p) {
+      const mails = p.mails || [];
+      if (!mails.length) {
+        return '<div class="adb-empty">No emails sent during this request.</div>';
+      }
+      return mails.map((m, idx) => \`
+        <div class="adb-section">
+          <div class="adb-section-title">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="adb-badge adb-badge-indigo">#\${idx + 1}</span>
+              <span class="adb-badge adb-badge-\${m.status === 'sent' ? 'green' : 'amber'}">\${this.esc(m.status.toUpperCase())}</span>
+              <span>\${this.esc(m.subject)}</span>
+            </div>
+            <span style="color:var(--adb-text-muted)">\${this.esc(m.mailer || 'default')}</span>
+          </div>
+          \${this.renderKvTable({
+            From: m.from || '-',
+            To: (m.to || []).join(', ') || '-',
+            Subject: m.subject
+          })}
+          \${m.text ? '<pre class="adb-pre">' + this.esc(m.text) + '</pre>' : ''}
+        </div>
+      \`).join('');
+    }
+
     renderValidation(p) {
       const v = p.validation || { count: 0, source: 'none', errors: [] };
       if (!v.errors.length) {
@@ -478,6 +524,8 @@ export function renderDebugbarHtml(
         case 'logs': return this.renderLogs(p);
         case 'routes': return this.renderRoutes(p);
         case 'events': return this.renderEvents(p);
+        case 'views': return this.renderViews(p);
+        case 'mails': return this.renderMails(p);
         case 'validation': return this.renderValidation(p);
         case 'exception': return this.renderException(p);
         default: return this.renderOverview(p);
@@ -486,9 +534,12 @@ export function renderDebugbarHtml(
 
     getTabs(p) {
       const valCount = (p.validation && p.validation.count) || 0;
+      const viewCount = (p.views && p.views.length) || 0;
+      const mailCount = (p.mails && p.mails.length) || 0;
       const tabs = [
         { id: 'overview', label: 'Overview' },
         { id: 'sql', label: 'SQL (' + p.sql.queries.length + ')' },
+        { id: 'views', label: 'Edge (' + viewCount + ')' },
         { id: 'validation', label: 'Validation' + (valCount ? ' (' + valCount + ')' : '') },
         { id: 'timeline', label: 'Timeline' },
         { id: 'auth', label: 'Auth' },
@@ -497,6 +548,7 @@ export function renderDebugbarHtml(
         { id: 'routes', label: 'Routes (' + p.routes.length + ')' },
         { id: 'events', label: 'Events (' + p.events.length + ')' },
       ];
+      if (mailCount) tabs.push({ id: 'mails', label: 'Mail (' + mailCount + ')' });
       if (p.exception) tabs.unshift({ id: 'exception', label: 'Exception!' });
       return tabs;
     }
@@ -515,6 +567,7 @@ export function renderDebugbarHtml(
         db: svg('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>'),
         user: svg('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
         logs: svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'),
+        edge: svg('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>'),
         mem: svg('<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>'),
         sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
         moon: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
@@ -569,6 +622,7 @@ export function renderDebugbarHtml(
             </button>
             <button class="adb-pill-item" data-open-tab="auth">\${icons.user}<span>\${this.esc(authLabel)}</span></button>
             <button class="adb-pill-item" data-open-tab="logs">\${icons.logs}<span>\${p.logs.length}</span></button>
+            \${(p.views && p.views.length) ? '<button class="adb-pill-item" data-open-tab="views">' + icons.edge + '<span>' + p.views.length + ' Edge</span></button>' : ''}
             <button class="adb-pill-item" data-open-tab="overview">\${icons.mem}<span>\${this.formatBytes(p.memory.heapUsed)}</span></button>
             \${valCount ? '<button class="adb-pill-item" data-open-tab="validation"><span class="adb-badge adb-badge-amber">Validation (' + valCount + ')</span></button>' : ''}
             \${p.exception ? '<button class="adb-pill-item" data-open-tab="exception"><span class="adb-badge adb-badge-red">ERR</span></button>' : ''}

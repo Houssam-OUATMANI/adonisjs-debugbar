@@ -10,6 +10,7 @@ import {
 } from './collectors/context_collectors.js'
 import { RequestTracker, type ActiveRequestContext } from './context/request_tracker.js'
 import { MemoryStorage } from './storage/memory_storage.js'
+import { extractAppCaller } from './hooks/runtime_hooks.js'
 import type {
   DebugbarConfig,
   ExceptionData,
@@ -19,6 +20,7 @@ import type {
   SqlQueryEntry,
   TimelineSpan,
   ValidationErrorEntry,
+  ViewEntry,
 } from './types.js'
 import { hrtimeToMs, maskSensitiveData, normalizeSql } from './utils/mask.js'
 
@@ -68,13 +70,15 @@ export class Debugbar {
       logs: [],
       timeline: [],
       events: [],
+      views: [],
+      mails: [],
       activeMeasures: new Map(),
       validationErrors: [],
     }
   }
 
   /**
-   * Hooks into AdonisJS emitter for `db:query` and custom events.
+   * Hooks into AdonisJS emitter for `db:query`, `mail:sending`, and `mail:sent` events.
    */
   hookEmitter(emitter: { on: (event: string, listener: (payload: any) => void) => void }): void {
     if (this.emitterHooked || !this.config.enabled) {
@@ -87,6 +91,14 @@ export class Debugbar {
         this.recordQuery(query)
       })
     }
+
+    emitter.on('mail:sending', (payload: any) => {
+      this.recordMail(payload, 'sending')
+    })
+
+    emitter.on('mail:sent', (payload: any) => {
+      this.recordMail(payload, 'sent')
+    })
   }
 
   /**
@@ -122,6 +134,7 @@ export class Debugbar {
       connection: String(query.connection ?? 'default'),
       method: query.method ? String(query.method) : undefined,
       model: query.model ? String(query.model) : undefined,
+      caller: extractAppCaller(),
       isSlow,
       isDuplicate: false,
       timestamp: Date.now(),
@@ -235,6 +248,65 @@ export class Debugbar {
       payload: payload !== undefined ? maskSensitiveData(payload, this.config.maskKeys) : undefined,
       timestamp: Date.now(),
       offsetMs: this.tracker.elapsedMs(active),
+    })
+  }
+
+  /**
+   * Records a rendered Edge / Inertia / custom view template into the active request.
+   */
+  recordView(
+    template: string,
+    data?: Record<string, unknown>,
+    durationMs = 0,
+    engine: ViewEntry['engine'] = 'edge'
+  ): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const entry: ViewEntry = {
+      id: randomUUID(),
+      engine,
+      template,
+      durationMs: Math.round(durationMs * 100) / 100,
+      data: data ? (maskSensitiveData(data, this.config.maskKeys) as Record<string, unknown>) : undefined,
+      timestamp: Date.now(),
+    }
+    active.views.push(entry)
+    active.timeline.push({
+      id: entry.id,
+      name: `${engine}:${template}`,
+      label: `${engine.toUpperCase()} ${template}`,
+      category: 'view',
+      startOffsetMs: Math.max(0, this.tracker.elapsedMs(active) - entry.durationMs),
+      durationMs: entry.durationMs,
+    })
+  }
+
+  /**
+   * Records an outgoing email from @adonisjs/mail events.
+   */
+  recordMail(payload: any, status: 'sending' | 'sent' = 'sent'): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const msg = payload?.message ?? payload ?? {}
+    const rawTo = msg.to ?? []
+    const toList = Array.isArray(rawTo)
+      ? rawTo.map((r: any) => (typeof r === 'string' ? r : r?.address ?? JSON.stringify(r)))
+      : [String(rawTo)]
+
+    active.mails.push({
+      id: randomUUID(),
+      mailer: payload?.mailerName ? String(payload.mailerName) : undefined,
+      from: typeof msg.from === 'string' ? msg.from : msg.from?.address,
+      to: toList,
+      subject: String(msg.subject ?? '(no subject)'),
+      html: typeof msg.html === 'string' ? msg.html.slice(0, 8000) : undefined,
+      text: typeof msg.text === 'string' ? msg.text.slice(0, 4000) : undefined,
+      status,
+      timestamp: Date.now(),
     })
   }
 
@@ -395,6 +467,8 @@ export class Debugbar {
       timeline: active.timeline,
       events: active.events,
       routes: collectRoutes(router, routePattern),
+      views: active.views,
+      mails: active.mails,
       validation: {
         count: validationErrors.length,
         source: validationSource,

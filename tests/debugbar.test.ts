@@ -66,6 +66,8 @@ describe('MemoryStorage', () => {
       timeline: [],
       events: [],
       routes: [],
+      views: [],
+      mails: [],
       validation: { count: 0, source: 'none' as const, errors: [] },
       app: { nodeVersion: 'v24.0.0', env: 'test', platform: 'win32', uptimeSec: 1 },
     }
@@ -241,6 +243,7 @@ describe('UI Renderer & Middleware', () => {
     const middleware = new DebugbarMiddleware()
     const headers: Record<string, string> = {}
     let sentBody = '<html><body><p>AdonisJS 7</p></body></html>'
+    let loggerCalled = false
 
     const ctx = {
       containerResolver: {
@@ -249,6 +252,14 @@ describe('UI Renderer & Middleware', () => {
           if (key === 'router') return { toJSON: () => [] }
           return undefined
         },
+      },
+      logger: {
+        info: (_msg: string) => {
+          loggerCalled = true
+        },
+      },
+      view: {
+        render: async (_tpl: string, _data?: Record<string, unknown>) => sentBody,
       },
       request: {
         method: () => 'GET',
@@ -275,10 +286,23 @@ describe('UI Renderer & Middleware', () => {
       },
     } as any
 
-    await middleware.handle(ctx, async () => {})
+    await middleware.handle(ctx, async () => {
+      ctx.logger.info('Rendering dashboard')
+      await ctx.view.render('pages/dashboard', { user: 'arox', token: 'secret-token' })
+    })
 
+    assert.equal(loggerCalled, true)
     assert.ok(headers['X-Debugbar-Id'])
     assert.ok(sentBody.includes('<adonis-debugbar id="__adonis_debugbar__"></adonis-debugbar>'))
-    assert.equal(debugbar.listSummaries().length, 1)
+    const summaries = debugbar.listSummaries()
+    assert.equal(summaries.length, 1)
+    assert.equal(summaries[0].logCount, 1)
+    assert.equal(summaries[0].viewCount, 1)
+
+    const saved = debugbar.getProfile(headers['X-Debugbar-Id'])!
+    assert.equal(saved.views[0].template, 'pages/dashboard')
+    assert.equal(saved.views[0].engine, 'edge')
+    assert.equal(saved.views[0].data?.user, 'arox')
+    assert.equal(saved.views[0].data?.token, '********')
   })
 })
