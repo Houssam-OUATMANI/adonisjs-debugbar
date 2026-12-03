@@ -203,6 +203,9 @@ describe('UI Renderer & Middleware', () => {
     assert.ok(snippet.includes('JetBrains+Mono'))
     assert.ok(snippet.includes('font-feature-settings: \\"liga\\" 1, \\"calt\\" 1'))
     assert.ok(snippet.includes('font-variant-ligatures: contextual common-ligatures'))
+    assert.ok(snippet.includes('[data-theme=\\"light\\"]'))
+    assert.ok(snippet.includes('data-theme-toggle'))
+    assert.ok(!/[⏱🗄👤📋💾▾]/.test(snippet))
 
     const html = '<!doctype html><html><body><h1>Hello</h1></body></html>'
     const out = injectDebugbarIntoHtml(html, snippet)

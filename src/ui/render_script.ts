@@ -37,9 +37,12 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
     constructor() {
       super();
       this.attachShadow({ mode: 'open' });
+      let savedTheme = 'dark';
+      try { savedTheme = localStorage.getItem('adonis-debugbar-theme') || 'dark'; } catch {}
       this.state = {
         open: false,
         collapsed: false,
+        theme: savedTheme === 'light' ? 'light' : 'dark',
         activeTab: INITIAL_PROFILE.exception ? 'exception' : 'overview',
         profile: INITIAL_PROFILE,
         history: [],
@@ -50,20 +53,37 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         routeSearch: '',
         drawerHeight: 460
       };
+      this.setAttribute('data-theme', this.state.theme);
+    }
+
+    toggleTheme() {
+      this.state.theme = this.state.theme === 'dark' ? 'light' : 'dark';
+      this.setAttribute('data-theme', this.state.theme);
+      try { localStorage.setItem('adonis-debugbar-theme', this.state.theme); } catch {}
+      this.render();
+    }
+
+    getCsrfToken() {
+      const match = document.cookie.match(/(?:^|;\\s*)XSRF-TOKEN=([^;]+)/);
+      return match ? decodeURIComponent(match[1]) : '';
     }
 
     connectedCallback() {
       this.render();
-      this.refreshHistory();
+      this.refreshHistory(false);
       this.hookFetch();
     }
 
-    async refreshHistory() {
+    async refreshHistory(loadLatest = false) {
       try {
-        const res = await fetch(ROUTE_PREFIX + '/api/requests');
+        const res = await fetch(ROUTE_PREFIX + '/api/requests', { credentials: 'same-origin' });
         if (res.ok) {
           const data = await res.json();
           this.state.history = Array.isArray(data.requests) ? data.requests : [];
+          if (loadLatest && this.state.history.length > 0) {
+            await this.loadProfile(this.state.history[0].id);
+            return;
+          }
           this.render();
         }
       } catch {}
@@ -71,7 +91,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
 
     async loadProfile(id) {
       try {
-        const res = await fetch(ROUTE_PREFIX + '/api/requests/' + encodeURIComponent(id));
+        const res = await fetch(ROUTE_PREFIX + '/api/requests/' + encodeURIComponent(id), { credentials: 'same-origin' });
         if (res.ok) {
           this.state.profile = await res.json();
           this.render();
@@ -81,9 +101,21 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
 
     async clearHistory() {
       try {
-        await fetch(ROUTE_PREFIX + '/api/requests', { method: 'DELETE' });
-        this.state.history = [];
-        this.render();
+        const headers = {};
+        const csrf = this.getCsrfToken();
+        if (csrf) headers['X-XSRF-TOKEN'] = csrf;
+        let res = await fetch(ROUTE_PREFIX + '/api/requests', {
+          method: 'DELETE',
+          headers,
+          credentials: 'same-origin',
+        });
+        if (!res.ok) {
+          res = await fetch(ROUTE_PREFIX + '/api/clear', { credentials: 'same-origin' });
+        }
+        if (res.ok) {
+          this.state.history = [];
+          this.render();
+        }
       } catch {}
     }
 
@@ -362,7 +394,22 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       ];
       if (p.exception) tabs.unshift({ id: 'exception', label: 'Exception!' });
 
-      const adonisIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2L2 19h20L12 2z"/><path d="M12 9l-4 7h8l-4-7z"/></svg>';
+      const svg = (path) => '<span class="adb-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg></span>';
+      const adonisIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 19h20L12 2z"/><path d="M12 9l-4 7h8l-4-7z"/></svg>';
+      const icons = {
+        clock: svg('<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>'),
+        db: svg('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>'),
+        user: svg('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+        logs: svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'),
+        mem: svg('<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/>'),
+        sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'),
+        moon: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
+        refresh: svg('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'),
+        trash: svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>'),
+        close: svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),
+        chevron: svg('<polyline points="6 9 12 15 18 9"/>')
+      };
+      const themeIcon = this.state.theme === 'dark' ? icons.sun : icons.moon;
 
       this.shadowRoot.innerHTML = \`
         <style>\${STYLES}</style>
@@ -380,9 +427,10 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
                     <option value="\${this.esc(h.id)}">\${this.esc(h.method)} \${this.esc(h.path)} (\${h.statusCode} · \${h.durationMs}ms)</option>
                   \`).join('')}
                 </select>
-                <button class="adb-btn" data-refresh>Refresh</button>
-                <button class="adb-btn" data-clear>Clear</button>
-                <button class="adb-btn" data-close>Close</button>
+                <button class="adb-btn" data-theme-toggle title="Toggle Light/Dark Theme">\${themeIcon}</button>
+                <button class="adb-btn" data-refresh title="Refresh requests">\${icons.refresh}<span>Refresh</span></button>
+                <button class="adb-btn" data-clear title="Clear history">\${icons.trash}<span>Clear</span></button>
+                <button class="adb-btn" data-close title="Close">\${icons.close}</button>
               </div>
             </div>
             <div class="adb-body">\${this.renderTabBody(p)}</div>
@@ -399,18 +447,19 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
               <span>\${this.esc(p.path)}</span>
             </button>
             <div class="adb-sep"></div>
-            <button class="adb-pill-item" data-open-tab="timeline">⏱ \${p.durationMs}ms</button>
+            <button class="adb-pill-item" data-open-tab="timeline">\${icons.clock}<span>\${p.durationMs}ms</span></button>
             <button class="adb-pill-item" data-open-tab="sql">
-              🗄 \${p.sql.queries.length} SQL
+              \${icons.db}<span>\${p.sql.queries.length} SQL</span>
               \${p.sql.duplicateCount ? '<span class="adb-badge adb-badge-red">N+1</span>' : ''}
               \${p.sql.slowCount ? '<span class="adb-badge adb-badge-amber">Slow</span>' : ''}
             </button>
-            <button class="adb-pill-item" data-open-tab="auth">👤 \${this.esc(authLabel)}</button>
-            <button class="adb-pill-item" data-open-tab="logs">📋 \${p.logs.length}</button>
-            <button class="adb-pill-item" data-open-tab="overview">💾 \${this.formatBytes(p.memory.heapUsed)}</button>
+            <button class="adb-pill-item" data-open-tab="auth">\${icons.user}<span>\${this.esc(authLabel)}</span></button>
+            <button class="adb-pill-item" data-open-tab="logs">\${icons.logs}<span>\${p.logs.length}</span></button>
+            <button class="adb-pill-item" data-open-tab="overview">\${icons.mem}<span>\${this.formatBytes(p.memory.heapUsed)}</span></button>
             \${p.exception ? '<button class="adb-pill-item" data-open-tab="exception"><span class="adb-badge adb-badge-red">ERR</span></button>' : ''}
             <div class="adb-sep"></div>
-            <button class="adb-pill-item" data-collapse title="Minimize">▾</button>
+            <button class="adb-pill-item" data-theme-toggle title="Toggle Light/Dark Theme">\${themeIcon}</button>
+            <button class="adb-pill-item" data-collapse title="Minimize">\${icons.chevron}</button>
           \`}
         </div>
       \`;
@@ -453,7 +502,10 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       root.querySelector('[data-history-select]')?.addEventListener('change', (e) => {
         this.loadProfile(e.target.value);
       });
-      root.querySelector('[data-refresh]')?.addEventListener('click', () => this.refreshHistory());
+      root.querySelectorAll('[data-theme-toggle]').forEach(el => {
+        el.addEventListener('click', () => this.toggleTheme());
+      });
+      root.querySelector('[data-refresh]')?.addEventListener('click', () => this.refreshHistory(true));
       root.querySelector('[data-clear]')?.addEventListener('click', () => this.clearHistory());
 
       root.querySelectorAll('[data-sql-filter]').forEach(el => {

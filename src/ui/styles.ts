@@ -23,6 +23,12 @@ export const DEBUGBAR_STYLES = `
   --adb-red-soft: rgba(239, 68, 68, 0.15);
   --adb-cyan: #06b6d4;
   --adb-cyan-soft: rgba(6, 182, 212, 0.14);
+  --adb-code-bg: #0b0b11;
+  --adb-code-text: #d7d7eb;
+  --adb-sql-kw: #8b7fff;
+  --adb-sql-str: #10b981;
+  --adb-sql-num: #06b6d4;
+  --adb-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
   --adb-font: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   all: initial;
@@ -35,6 +41,35 @@ export const DEBUGBAR_STYLES = `
   line-height: 1.5;
   color: var(--adb-text);
   -webkit-font-smoothing: antialiased;
+}
+
+:host([data-theme="light"]) {
+  --adb-bg: rgba(255, 255, 255, 0.95);
+  --adb-bg-solid: #ffffff;
+  --adb-surface: #f7f7fb;
+  --adb-surface-2: #ededf6;
+  --adb-border: #e2e2ee;
+  --adb-border-strong: #cfcfe2;
+  --adb-text: #181826;
+  --adb-text-muted: #5a5a72;
+  --adb-text-dim: #7b7b94;
+  --adb-indigo: #5a45ff;
+  --adb-indigo-light: #4a35e8;
+  --adb-indigo-soft: rgba(90, 69, 255, 0.11);
+  --adb-green: #059669;
+  --adb-green-soft: rgba(5, 150, 105, 0.12);
+  --adb-amber: #d97706;
+  --adb-amber-soft: rgba(217, 119, 6, 0.12);
+  --adb-red: #dc2626;
+  --adb-red-soft: rgba(220, 38, 38, 0.12);
+  --adb-cyan: #0891b2;
+  --adb-cyan-soft: rgba(8, 145, 178, 0.12);
+  --adb-code-bg: #f1f1f8;
+  --adb-code-text: #222236;
+  --adb-sql-kw: #5a45ff;
+  --adb-sql-str: #059669;
+  --adb-sql-num: #0891b2;
+  --adb-shadow: 0 12px 36px rgba(24, 24, 38, 0.14);
 }
 
 :host *, :host *::before, :host *::after {
@@ -59,7 +94,7 @@ export const DEBUGBAR_STYLES = `
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--adb-border-strong);
   border-radius: 9999px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(90, 69, 255, 0.15);
+  box-shadow: var(--adb-shadow), 0 0 0 1px rgba(90, 69, 255, 0.15);
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   max-width: calc(100vw - 24px);
   overflow-x: auto;
@@ -263,9 +298,22 @@ export const DEBUGBAR_STYLES = `
   cursor: pointer;
 }
 
+.adb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--adb-text-muted);
+}
+
+.adb-pill-item:hover .adb-icon,
+.adb-btn:hover .adb-icon {
+  color: var(--adb-indigo-light);
+}
+
 .adb-btn:hover {
   border-color: var(--adb-indigo-light);
-  color: #fff;
+  color: var(--adb-text);
 }
 
 .adb-body {
@@ -370,8 +418,8 @@ export const DEBUGBAR_STYLES = `
 .adb-pre {
   margin: 0;
   padding: 10px 12px;
-  background: #0b0b11;
-  color: #d7d7eb;
+  background: var(--adb-code-bg);
+  color: var(--adb-code-text);
   border-radius: 8px;
   overflow-x: auto;
   font-size: 11.5px;
@@ -407,19 +455,19 @@ export const DEBUGBAR_STYLES = `
 }
 
 .adb-sql-code {
-  background: #0b0b11;
+  background: var(--adb-code-bg);
   border: 1px solid var(--adb-border);
   border-radius: 7px;
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.55;
   overflow-x: auto;
-  color: #e4e4f4;
+  color: var(--adb-code-text);
 }
 
-.adb-sql-kw { color: #8b7fff; font-weight: 600; }
-.adb-sql-str { color: #10b981; }
-.adb-sql-num { color: #06b6d4; }
+.adb-sql-kw { color: var(--adb-sql-kw); font-weight: 600; }
+.adb-sql-str { color: var(--adb-sql-str); }
+.adb-sql-num { color: var(--adb-sql-num); }
 
 /* Timeline Waterfall */
 .adb-tl-row {
@@ -434,7 +482,7 @@ export const DEBUGBAR_STYLES = `
 .adb-tl-track {
   position: relative;
   height: 14px;
-  background: #0b0b11;
+  background: var(--adb-code-bg);
   border-radius: 4px;
   overflow: hidden;
 }

@@ -52,5 +52,10 @@ export default class DebugbarProvider {
       debugbar.clear()
       return response.json({ cleared: true })
     })
+
+    router.get(`${prefix}/api/clear`, async ({ response }) => {
+      debugbar.clear()
+      return response.json({ cleared: true })
+    })
   }
 }
