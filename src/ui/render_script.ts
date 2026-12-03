@@ -1,0 +1,529 @@
+import type { RequestProfile } from '../types.js'
+import { DEBUGBAR_STYLES } from './styles.js'
+
+function escapeJsonForScript(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+}
+
+/**
+ * Generates the self-contained Shadow DOM Debugbar snippet injected into HTML responses.
+ */
+export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string): string {
+  const safeProfileJson = escapeJsonForScript(profile)
+  const safeStyles = escapeJsonForScript(DEBUGBAR_STYLES)
+  const safePrefix = escapeJsonForScript(routePrefix)
+
+  return `
+<!-- AdonisJS Debugbar -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<adonis-debugbar id="__adonis_debugbar__"></adonis-debugbar>
+<script>
+(function() {
+  if (window.__ADONIS_DEBUGBAR_INIT__) return;
+  window.__ADONIS_DEBUGBAR_INIT__ = true;
+
+  const INITIAL_PROFILE = ${safeProfileJson};
+  const STYLES = ${safeStyles};
+  const ROUTE_PREFIX = ${safePrefix};
+
+  class AdonisDebugbarElement extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' });
+      this.state = {
+        open: false,
+        collapsed: false,
+        activeTab: INITIAL_PROFILE.exception ? 'exception' : 'overview',
+        profile: INITIAL_PROFILE,
+        history: [],
+        sqlFilter: 'all',
+        sqlSearch: '',
+        logLevel: 'all',
+        logSearch: '',
+        routeSearch: '',
+        drawerHeight: 460
+      };
+    }
+
+    connectedCallback() {
+      this.render();
+      this.refreshHistory();
+      this.hookFetch();
+    }
+
+    async refreshHistory() {
+      try {
+        const res = await fetch(ROUTE_PREFIX + '/api/requests');
+        if (res.ok) {
+          const data = await res.json();
+          this.state.history = Array.isArray(data.requests) ? data.requests : [];
+          this.render();
+        }
+      } catch {}
+    }
+
+    async loadProfile(id) {
+      try {
+        const res = await fetch(ROUTE_PREFIX + '/api/requests/' + encodeURIComponent(id));
+        if (res.ok) {
+          this.state.profile = await res.json();
+          this.render();
+        }
+      } catch {}
+    }
+
+    async clearHistory() {
+      try {
+        await fetch(ROUTE_PREFIX + '/api/requests', { method: 'DELETE' });
+        this.state.history = [];
+        this.render();
+      } catch {}
+    }
+
+    hookFetch() {
+      const origFetch = window.fetch;
+      const self = this;
+      window.fetch = async function(...args) {
+        const res = await origFetch.apply(this, args);
+        const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+        if (!url.includes(ROUTE_PREFIX) && res.headers.has('x-debugbar-id')) {
+          setTimeout(() => self.refreshHistory(), 120);
+        }
+        return res;
+      };
+    }
+
+    statusTone(code) {
+      if (code >= 500) return 'red';
+      if (code >= 400) return 'amber';
+      if (code >= 300) return 'cyan';
+      return 'green';
+    }
+
+    esc(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    highlightSql(sql) {
+      let s = this.esc(sql);
+      const kws = ['SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'GROUP BY', 'ORDER BY', 'LIMIT', 'OFFSET', 'AS', 'AND', 'OR', 'IN', 'IS', 'NULL', 'NOT', 'RETURNING', 'BEGIN', 'COMMIT', 'ROLLBACK'];
+      const re = new RegExp('\\\\b(' + kws.join('|') + ')\\\\b', 'gi');
+      s = s.replace(re, '<span class="adb-sql-kw">$1</span>');
+      s = s.replace(/('[^']*')/g, '<span class="adb-sql-str">$1</span>');
+      s = s.replace(/\\b(\\d+)\\b/g, '<span class="adb-sql-num">$1</span>');
+      return s;
+    }
+
+    formatBytes(bytes) {
+      if (!bytes && bytes !== 0) return '-';
+      const mb = bytes / (1024 * 1024);
+      return mb >= 1 ? mb.toFixed(1) + ' MB' : Math.round(bytes / 1024) + ' KB';
+    }
+
+    renderKvTable(obj, emptyMsg = 'No data') {
+      const entries = obj && typeof obj === 'object' ? Object.entries(obj) : [];
+      if (!entries.length) return '<div class="adb-empty">' + this.esc(emptyMsg) + '</div>';
+      return '<table class="adb-table"><tbody>' + entries.map(([k, v]) => {
+        const display = typeof v === 'object' && v !== null
+          ? '<pre class="adb-pre">' + this.esc(JSON.stringify(v, null, 2)) + '</pre>'
+          : this.esc(String(v));
+        return '<tr><td class="adb-kv-key">' + this.esc(k) + '</td><td class="adb-kv-val">' + display + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    }
+
+    renderOverview(p) {
+      const tone = this.statusTone(p.statusCode);
+      return \`
+        <div class="adb-grid">
+          <div class="adb-card">
+            <div class="adb-card-label">Request</div>
+            <div class="adb-card-value"><span class="adb-badge adb-badge-\${tone}">\${this.esc(p.method)} \${p.statusCode}</span></div>
+          </div>
+          <div class="adb-card">
+            <div class="adb-card-label">Duration</div>
+            <div class="adb-card-value">\${p.durationMs} ms</div>
+          </div>
+          <div class="adb-card">
+            <div class="adb-card-label">SQL Queries</div>
+            <div class="adb-card-value">\${p.sql.queries.length} <span style="font-size:11px;color:var(--adb-text-muted)">(\${p.sql.totalDurationMs} ms)</span></div>
+          </div>
+          <div class="adb-card">
+            <div class="adb-card-label">Heap Memory</div>
+            <div class="adb-card-value">\${this.formatBytes(p.memory.heapUsed)}</div>
+          </div>
+        </div>
+        <div class="adb-section">
+          <div class="adb-section-title">Route &amp; Runtime</div>
+          \${this.renderKvTable({
+            URL: p.url,
+            Route: p.routePattern || '(unmatched)',
+            'Route Name': p.routeName || '-',
+            Controller: p.controller || '-',
+            'Client IP': p.ip || '-',
+            'Content-Type': p.contentType || '-',
+            'Node.js': p.app.nodeVersion + ' (' + p.app.platform + ')',
+            Environment: p.app.env
+          })}
+        </div>
+        <div class="adb-section"><div class="adb-section-title">Query Parameters</div>\${this.renderKvTable(p.request.query, 'No query parameters')}</div>
+        <div class="adb-section"><div class="adb-section-title">Route Parameters</div>\${this.renderKvTable(p.request.params, 'No route parameters')}</div>
+        <div class="adb-section"><div class="adb-section-title">Request Body</div>\${p.request.body !== undefined ? '<pre class="adb-pre">' + this.esc(JSON.stringify(p.request.body, null, 2)) + '</pre>' : '<div class="adb-empty">Empty body</div>'}</div>
+        <div class="adb-section"><div class="adb-section-title">Request Headers</div>\${this.renderKvTable(p.request.headers)}</div>
+        <div class="adb-section"><div class="adb-section-title">Response Headers</div>\${this.renderKvTable(p.response.headers)}</div>
+      \`;
+    }
+
+    renderSql(p) {
+      const queries = p.sql.queries.filter(q => {
+        if (this.state.sqlFilter === 'slow' && !q.isSlow) return false;
+        if (this.state.sqlFilter === 'dup' && !q.isDuplicate) return false;
+        if (this.state.sqlSearch && !q.sql.toLowerCase().includes(this.state.sqlSearch.toLowerCase())) return false;
+        return true;
+      });
+      return \`
+        <div class="adb-toolbar">
+          <button class="adb-btn" data-sql-filter="all">All (\${p.sql.queries.length})</button>
+          <button class="adb-btn" data-sql-filter="slow">Slow (\${p.sql.slowCount})</button>
+          <button class="adb-btn" data-sql-filter="dup">Duplicates / N+1 (\${p.sql.duplicateCount})</button>
+          <input class="adb-input" data-sql-search placeholder="Filter SQL..." value="\${this.esc(this.state.sqlSearch)}" style="min-width:220px" />
+        </div>
+        \${queries.length ? queries.map((q, idx) => \`
+          <div class="adb-sql-card \${q.isSlow ? 'slow' : ''} \${q.isDuplicate ? 'dup' : ''}">
+            <div class="adb-sql-meta">
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="adb-badge adb-badge-indigo">#\${idx + 1}</span>
+                <span class="adb-badge adb-badge-cyan">\${this.esc(q.connection)}</span>
+                \${q.model ? '<span class="adb-badge adb-badge-muted">' + this.esc(q.model) + '</span>' : ''}
+                \${q.isSlow ? '<span class="adb-badge adb-badge-amber">SLOW</span>' : ''}
+                \${q.isDuplicate ? '<span class="adb-badge adb-badge-red">DUP ×' + (q.duplicateCount || 2) + '</span>' : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span style="color:var(--adb-text-muted)">\${q.durationMs} ms</span>
+                <button class="adb-btn" data-copy-sql="\${this.esc(q.sql)}">Copy</button>
+              </div>
+            </div>
+            <div class="adb-sql-code">\${this.highlightSql(q.sql)}</div>
+            \${q.bindings && q.bindings.length ? '<div style="margin-top:6px;font-size:11px;color:var(--adb-text-muted)">Bindings: <code>' + this.esc(JSON.stringify(q.bindings)) + '</code></div>' : ''}
+          </div>
+        \`).join('') : '<div class="adb-empty">No SQL queries captured for this request.</div>'}
+      \`;
+    }
+
+    renderTimeline(p) {
+      const total = Math.max(p.durationMs, 1);
+      if (!p.timeline.length) return '<div class="adb-empty">No timeline spans recorded. Use <code>debugbar.startMeasure()</code> or run SQL queries.</div>';
+      return '<div class="adb-section"><div class="adb-section-title"><span>Request Waterfall</span><span>' + total + ' ms total</span></div>' +
+        p.timeline.map(span => {
+          const left = Math.min(100, (span.startOffsetMs / total) * 100);
+          const width = Math.max(1, Math.min(100 - left, (span.durationMs / total) * 100));
+          return \`
+            <div class="adb-tl-row">
+              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="\${this.esc(span.label)}">\${this.esc(span.label)}</div>
+              <div class="adb-tl-track"><div class="adb-tl-bar \${this.esc(span.category)}" style="left:\${left}%;width:\${width}%"></div></div>
+              <div style="text-align:right;color:var(--adb-text-muted)">\${span.durationMs} ms</div>
+            </div>
+          \`;
+        }).join('') + '</div>';
+    }
+
+    renderAuth(p) {
+      if (!p.auth.available) {
+        return '<div class="adb-empty">@adonisjs/auth is not active on this request context.</div>';
+      }
+      return \`
+        <div class="adb-section">
+          <div class="adb-section-title">Authentication</div>
+          \${this.renderKvTable({
+            Authenticated: p.auth.authenticated ? 'Yes' : 'No (Guest)',
+            Guard: p.auth.guard || 'default'
+          })}
+        </div>
+        <div class="adb-section">
+          <div class="adb-section-title">Authenticated User</div>
+          \${p.auth.user ? '<pre class="adb-pre">' + this.esc(JSON.stringify(p.auth.user, null, 2)) + '</pre>' : '<div class="adb-empty">Guest user</div>'}
+        </div>
+      \`;
+    }
+
+    renderSession(p) {
+      return \`
+        <div class="adb-section">
+          <div class="adb-section-title">Session Metadata</div>
+          \${this.renderKvTable({
+            Available: p.session.available ? 'Yes' : 'No',
+            'Session ID': p.session.id || '-',
+            Driver: p.session.driver || '-'
+          })}
+        </div>
+        <div class="adb-section"><div class="adb-section-title">Session Data</div>\${this.renderKvTable(p.session.values, 'Empty session')}</div>
+        <div class="adb-section"><div class="adb-section-title">Flash Messages</div>\${this.renderKvTable(p.session.flashMessages, 'No flash messages')}</div>
+        <div class="adb-section"><div class="adb-section-title">Cookies</div>\${this.renderKvTable(p.session.cookies, 'No cookies')}</div>
+      \`;
+    }
+
+    renderLogs(p) {
+      const logs = p.logs.filter(l => {
+        if (this.state.logLevel !== 'all' && l.level !== this.state.logLevel) return false;
+        if (this.state.logSearch && !l.message.toLowerCase().includes(this.state.logSearch.toLowerCase())) return false;
+        return true;
+      });
+      return \`
+        <div class="adb-toolbar">
+          <select class="adb-select" data-log-level>
+            <option value="all" \${this.state.logLevel === 'all' ? 'selected' : ''}>All Levels</option>
+            <option value="debug" \${this.state.logLevel === 'debug' ? 'selected' : ''}>Debug</option>
+            <option value="info" \${this.state.logLevel === 'info' ? 'selected' : ''}>Info</option>
+            <option value="warn" \${this.state.logLevel === 'warn' ? 'selected' : ''}>Warn</option>
+            <option value="error" \${this.state.logLevel === 'error' ? 'selected' : ''}>Error</option>
+          </select>
+          <input class="adb-input" data-log-search placeholder="Filter logs..." value="\${this.esc(this.state.logSearch)}" style="min-width:220px" />
+        </div>
+        \${logs.length ? '<div class="adb-section"><table class="adb-table"><thead><tr><th>Level</th><th>Message</th><th>Context</th></tr></thead><tbody>' + logs.map(l => {
+          const badge = l.level === 'error' || l.level === 'fatal' ? 'red' : l.level === 'warn' ? 'amber' : l.level === 'info' ? 'cyan' : 'muted';
+          return '<tr><td><span class="adb-badge adb-badge-' + badge + '">' + this.esc(l.level.toUpperCase()) + '</span></td><td>' + this.esc(l.message) + '</td><td>' + (l.context ? '<pre class="adb-pre">' + this.esc(JSON.stringify(l.context, null, 2)) + '</pre>' : '-') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="adb-empty">No logs recorded for this request.</div>'}
+      \`;
+    }
+
+    renderRoutes(p) {
+      const q = this.state.routeSearch.toLowerCase();
+      const routes = p.routes.filter(r => !q || r.pattern.toLowerCase().includes(q) || (r.name || '').toLowerCase().includes(q) || r.handler.toLowerCase().includes(q));
+      return \`
+        <div class="adb-toolbar">
+          <input class="adb-input" data-route-search placeholder="Search routes (pattern, name, handler)..." value="\${this.esc(this.state.routeSearch)}" style="min-width:280px" />
+          <span style="color:var(--adb-text-muted)">\${routes.length} routes</span>
+        </div>
+        \${routes.length ? '<div class="adb-section"><table class="adb-table"><thead><tr><th>Methods</th><th>Pattern</th><th>Name</th><th>Handler</th></tr></thead><tbody>' + routes.map(r => \`
+          <tr class="\${r.isCurrent ? 'adb-row-highlight' : ''}">
+            <td>\${r.methods.map(m => '<span class="adb-badge adb-badge-indigo" style="margin-right:3px">' + this.esc(m) + '</span>').join('')}</td>
+            <td>\${this.esc(r.pattern)} \${r.isCurrent ? '<span class="adb-badge adb-badge-green">CURRENT</span>' : ''}</td>
+            <td>\${this.esc(r.name || '-')}</td>
+            <td style="color:var(--adb-text-muted)">\${this.esc(r.handler)}</td>
+          </tr>
+        \`).join('') + '</tbody></table></div>' : '<div class="adb-empty">No matching routes.</div>'}
+      \`;
+    }
+
+    renderEvents(p) {
+      if (!p.events.length) return '<div class="adb-empty">No events recorded for this request.</div>';
+      return '<div class="adb-section"><table class="adb-table"><thead><tr><th>Offset</th><th>Event</th><th>Payload</th></tr></thead><tbody>' +
+        p.events.map(e => '<tr><td>+' + e.offsetMs + ' ms</td><td><span class="adb-badge adb-badge-indigo">' + this.esc(e.name) + '</span></td><td>' + (e.payload !== undefined ? '<pre class="adb-pre">' + this.esc(JSON.stringify(e.payload, null, 2)) + '</pre>' : '-') + '</td></tr>').join('') +
+        '</tbody></table></div>';
+    }
+
+    renderException(p) {
+      if (!p.exception) return '<div class="adb-empty">No exceptions thrown during this request.</div>';
+      return \`
+        <div class="adb-section">
+          <div class="adb-section-title" style="color:var(--adb-red)">\${this.esc(p.exception.name)}: \${this.esc(p.exception.message)}</div>
+          \${p.exception.stack ? '<pre class="adb-pre">' + this.esc(p.exception.stack) + '</pre>' : ''}
+        </div>
+      \`;
+    }
+
+    renderTabBody(p) {
+      switch (this.state.activeTab) {
+        case 'sql': return this.renderSql(p);
+        case 'timeline': return this.renderTimeline(p);
+        case 'auth': return this.renderAuth(p);
+        case 'session': return this.renderSession(p);
+        case 'logs': return this.renderLogs(p);
+        case 'routes': return this.renderRoutes(p);
+        case 'events': return this.renderEvents(p);
+        case 'exception': return this.renderException(p);
+        default: return this.renderOverview(p);
+      }
+    }
+
+    render() {
+      const p = this.state.profile;
+      const tone = this.statusTone(p.statusCode);
+      const authLabel = p.auth.available ? (p.auth.authenticated ? (p.auth.user?.email || p.auth.user?.id || 'Auth') : 'Guest') : 'No Auth';
+      const tabs = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'sql', label: 'SQL (' + p.sql.queries.length + ')' },
+        { id: 'timeline', label: 'Timeline' },
+        { id: 'auth', label: 'Auth' },
+        { id: 'session', label: 'Session' },
+        { id: 'logs', label: 'Logs (' + p.logs.length + ')' },
+        { id: 'routes', label: 'Routes (' + p.routes.length + ')' },
+        { id: 'events', label: 'Events (' + p.events.length + ')' },
+      ];
+      if (p.exception) tabs.unshift({ id: 'exception', label: 'Exception!' });
+
+      const adonisIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2L2 19h20L12 2z"/><path d="M12 9l-4 7h8l-4-7z"/></svg>';
+
+      this.shadowRoot.innerHTML = \`
+        <style>\${STYLES}</style>
+        \${this.state.open ? \`
+          <div class="adb-drawer" style="height:\${this.state.drawerHeight}px">
+            <div class="adb-resizer" data-resizer></div>
+            <div class="adb-header">
+              <div class="adb-tabs">
+                \${tabs.map(t => \`<button class="adb-tab \${this.state.activeTab === t.id ? 'active' : ''}" data-tab="\${t.id}">\${this.esc(t.label)}</button>\`).join('')}
+              </div>
+              <div class="adb-actions">
+                <select class="adb-select" data-history-select title="Inspect captured requests">
+                  <option value="\${this.esc(p.id)}">\${this.esc(p.method)} \${this.esc(p.path)} (\${p.statusCode} · \${p.durationMs}ms)</option>
+                  \${this.state.history.filter(h => h.id !== p.id).map(h => \`
+                    <option value="\${this.esc(h.id)}">\${this.esc(h.method)} \${this.esc(h.path)} (\${h.statusCode} · \${h.durationMs}ms)</option>
+                  \`).join('')}
+                </select>
+                <button class="adb-btn" data-refresh>Refresh</button>
+                <button class="adb-btn" data-clear>Clear</button>
+                <button class="adb-btn" data-close>Close</button>
+              </div>
+            </div>
+            <div class="adb-body">\${this.renderTabBody(p)}</div>
+          </div>
+        \` : ''}
+        <div class="adb-pill-wrap \${this.state.collapsed ? 'collapsed' : ''}">
+          <button class="adb-logo-btn" data-toggle-open title="Toggle AdonisJS Debugbar">
+            \${adonisIcon}
+            \${this.state.collapsed ? '' : '<span>Adonis</span>'}
+          </button>
+          \${this.state.collapsed ? '' : \`
+            <button class="adb-pill-item" data-open-tab="overview">
+              <span class="adb-badge adb-badge-\${tone}">\${this.esc(p.method)} \${p.statusCode}</span>
+              <span>\${this.esc(p.path)}</span>
+            </button>
+            <div class="adb-sep"></div>
+            <button class="adb-pill-item" data-open-tab="timeline">⏱ \${p.durationMs}ms</button>
+            <button class="adb-pill-item" data-open-tab="sql">
+              🗄 \${p.sql.queries.length} SQL
+              \${p.sql.duplicateCount ? '<span class="adb-badge adb-badge-red">N+1</span>' : ''}
+              \${p.sql.slowCount ? '<span class="adb-badge adb-badge-amber">Slow</span>' : ''}
+            </button>
+            <button class="adb-pill-item" data-open-tab="auth">👤 \${this.esc(authLabel)}</button>
+            <button class="adb-pill-item" data-open-tab="logs">📋 \${p.logs.length}</button>
+            <button class="adb-pill-item" data-open-tab="overview">💾 \${this.formatBytes(p.memory.heapUsed)}</button>
+            \${p.exception ? '<button class="adb-pill-item" data-open-tab="exception"><span class="adb-badge adb-badge-red">ERR</span></button>' : ''}
+            <div class="adb-sep"></div>
+            <button class="adb-pill-item" data-collapse title="Minimize">▾</button>
+          \`}
+        </div>
+      \`;
+
+      this.bindEvents();
+    }
+
+    bindEvents() {
+      const root = this.shadowRoot;
+      root.querySelector('[data-toggle-open]')?.addEventListener('click', () => {
+        if (this.state.collapsed) {
+          this.state.collapsed = false;
+        } else {
+          this.state.open = !this.state.open;
+        }
+        this.render();
+      });
+      root.querySelector('[data-collapse]')?.addEventListener('click', () => {
+        this.state.open = false;
+        this.state.collapsed = true;
+        this.render();
+      });
+      root.querySelector('[data-close]')?.addEventListener('click', () => {
+        this.state.open = false;
+        this.render();
+      });
+      root.querySelectorAll('[data-open-tab]').forEach(el => {
+        el.addEventListener('click', () => {
+          this.state.activeTab = el.getAttribute('data-open-tab');
+          this.state.open = true;
+          this.render();
+        });
+      });
+      root.querySelectorAll('[data-tab]').forEach(el => {
+        el.addEventListener('click', () => {
+          this.state.activeTab = el.getAttribute('data-tab');
+          this.render();
+        });
+      });
+      root.querySelector('[data-history-select]')?.addEventListener('change', (e) => {
+        this.loadProfile(e.target.value);
+      });
+      root.querySelector('[data-refresh]')?.addEventListener('click', () => this.refreshHistory());
+      root.querySelector('[data-clear]')?.addEventListener('click', () => this.clearHistory());
+
+      root.querySelectorAll('[data-sql-filter]').forEach(el => {
+        el.addEventListener('click', () => {
+          this.state.sqlFilter = el.getAttribute('data-sql-filter');
+          this.render();
+        });
+      });
+      root.querySelector('[data-sql-search]')?.addEventListener('input', (e) => {
+        this.state.sqlSearch = e.target.value;
+        this.render();
+      });
+      root.querySelectorAll('[data-copy-sql]').forEach(el => {
+        el.addEventListener('click', () => {
+          navigator.clipboard?.writeText(el.getAttribute('data-copy-sql') || '');
+          el.textContent = 'Copied!';
+          setTimeout(() => { el.textContent = 'Copy'; }, 900);
+        });
+      });
+      root.querySelector('[data-log-level]')?.addEventListener('change', (e) => {
+        this.state.logLevel = e.target.value;
+        this.render();
+      });
+      root.querySelector('[data-log-search]')?.addEventListener('input', (e) => {
+        this.state.logSearch = e.target.value;
+        this.render();
+      });
+      root.querySelector('[data-route-search]')?.addEventListener('input', (e) => {
+        this.state.routeSearch = e.target.value;
+        this.render();
+      });
+
+      const resizer = root.querySelector('[data-resizer]');
+      if (resizer) {
+        resizer.addEventListener('mousedown', (startEvt) => {
+          startEvt.preventDefault();
+          const startY = startEvt.clientY;
+          const startH = this.state.drawerHeight;
+          const onMove = (moveEvt) => {
+            const delta = startY - moveEvt.clientY;
+            this.state.drawerHeight = Math.max(220, Math.min(window.innerHeight - 90, startH + delta));
+            const drawer = root.querySelector('.adb-drawer');
+            if (drawer) drawer.style.height = this.state.drawerHeight + 'px';
+          };
+          const onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      }
+    }
+  }
+
+  if (!customElements.get('adonis-debugbar')) {
+    customElements.define('adonis-debugbar', AdonisDebugbarElement);
+  }
+})();
+</script>
+`
+}
+
+/**
+ * Injects the debugbar HTML snippet before `</body>` (or appends it if no `</body>` tag exists).
+ */
+export function injectDebugbarIntoHtml(html: string, snippet: string): string {
+  const idx = html.lastIndexOf('</body>')
+  if (idx !== -1) {
+    return `${html.slice(0, idx)}${snippet}\n${html.slice(idx)}`
+  }
+  return `${html}\n${snippet}`
+}

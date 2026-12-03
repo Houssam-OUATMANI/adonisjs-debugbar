@@ -1,0 +1,39 @@
+{{{
+  exports({
+    to: app.configPath('debugbar.ts')
+  })
+}}}
+import app from '@adonisjs/core/services/app'
+import { defineConfig } from 'adonis-debugbar'
+
+export default defineConfig({
+  /**
+   * Enable or disable the debugbar. Defaults to true in development only.
+   */
+  enabled: app.inDev,
+
+  /**
+   * URL prefix for debugbar API endpoints.
+   */
+  routePrefix: '/__debugbar',
+
+  /**
+   * Maximum number of recent requests kept in memory.
+   */
+  maxRequests: 50,
+
+  /**
+   * Flag SQL queries slower than this threshold (in ms).
+   */
+  slowQueryThresholdMs: 100,
+
+  /**
+   * Detect duplicate / N+1 SQL queries within the same request.
+   */
+  detectDuplicateQueries: true,
+
+  /**
+   * Automatically inject the debugbar UI into HTML responses.
+   */
+  injectHtml: true,
+})

@@ -1,0 +1,75 @@
+{
+  "name": "adonis-debugbar",
+  "version": "1.0.0",
+  "description": "A Nuxt-inspired, AdonisJS-themed debug bar & profiler for AdonisJS 7 with SQL, Auth, Session, Routes, Logs, Timeline, and Request inspection",
+  "type": "module",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "default": "./build/index.js"
+    },
+    "./debugbar_provider": {
+      "types": "./build/providers/debugbar_provider.d.ts",
+      "default": "./build/providers/debugbar_provider.js"
+    },
+    "./debugbar_middleware": {
+      "types": "./build/src/middleware/debugbar_middleware.d.ts",
+      "default": "./build/src/middleware/debugbar_middleware.js"
+    },
+    "./services/debugbar": {
+      "types": "./build/services/debugbar.d.ts",
+      "default": "./build/services/debugbar.js"
+    },
+    "./types": {
+      "types": "./build/src/types.d.ts",
+      "default": "./build/src/types.js"
+    }
+  },
+  "files": [
+    "build",
+    "stubs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc && node scripts/copy_stubs.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test build/tests/**/*.test.js"
+  },
+  "keywords": [
+    "adonisjs",
+    "adonisjs-7",
+    "debugbar",
+    "profiler",
+    "devtools",
+    "sql",
+    "lucid"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@poppinss/utils": "^7.1.2"
+  },
+  "peerDependencies": {
+    "@adonisjs/core": "^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@adonisjs/lucid": {
+      "optional": true
+    },
+    "@adonisjs/session": {
+      "optional": true
+    },
+    "@adonisjs/auth": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@adonisjs/core": "^7.7.2",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.2"
+  }
+}

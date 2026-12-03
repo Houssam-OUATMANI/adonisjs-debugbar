@@ -1,0 +1,380 @@
+import { randomUUID } from 'node:crypto'
+import type { HttpContext } from '@adonisjs/core/http'
+import { defineConfig } from './config.js'
+import { collectAuth, collectRoutes, collectSession, formatHandler } from './collectors/context_collectors.js'
+import { RequestTracker, type ActiveRequestContext } from './context/request_tracker.js'
+import { MemoryStorage } from './storage/memory_storage.js'
+import type {
+  DebugbarConfig,
+  ExceptionData,
+  LogLevel,
+  RequestProfile,
+  RequestSummary,
+  SqlQueryEntry,
+  TimelineSpan,
+} from './types.js'
+import { hrtimeToMs, maskSensitiveData, normalizeSql } from './utils/mask.js'
+
+/**
+ * Core AdonisJS Debugbar engine: manages request tracking, collectors,
+ * SQL/Log/Timeline recording, and in-memory profile storage.
+ */
+export class Debugbar {
+  readonly config: DebugbarConfig
+  readonly storage: MemoryStorage
+  readonly tracker: RequestTracker
+
+  private emitterHooked = false
+
+  constructor(config: Partial<DebugbarConfig> = {}) {
+    this.config = defineConfig(config)
+    this.storage = new MemoryStorage(this.config.maxRequests)
+    this.tracker = new RequestTracker()
+  }
+
+  isEnabled(): boolean {
+    return this.config.enabled
+  }
+
+  shouldIgnore(path: string): boolean {
+    if (path.startsWith(this.config.routePrefix)) {
+      return true
+    }
+    for (const pattern of this.config.ignorePaths) {
+      if (typeof pattern === 'string') {
+        if (path === pattern || path.startsWith(pattern)) {
+          return true
+        }
+      } else if (pattern.test(path)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  createRequestContext(): ActiveRequestContext {
+    return {
+      id: randomUUID(),
+      startHrTime: process.hrtime.bigint(),
+      startTimestamp: Date.now(),
+      queries: [],
+      logs: [],
+      timeline: [],
+      events: [],
+      activeMeasures: new Map(),
+    }
+  }
+
+  /**
+   * Hooks into AdonisJS emitter for `db:query` and custom events.
+   */
+  hookEmitter(emitter: { on: (event: string, listener: (payload: any) => void) => void }): void {
+    if (this.emitterHooked || !this.config.enabled) {
+      return
+    }
+    this.emitterHooked = true
+
+    if (this.config.captureSql) {
+      emitter.on('db:query', (query: any) => {
+        this.recordQuery(query)
+      })
+    }
+  }
+
+  /**
+   * Records a Lucid SQL query into the active HTTP request context.
+   */
+  recordQuery(query: {
+    sql?: string
+    bindings?: unknown[]
+    duration?: unknown
+    connection?: string
+    method?: string
+    model?: string
+  }): void {
+    if (!this.config.enabled || !this.config.captureSql) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const sql = String(query?.sql ?? '').trim()
+    if (!sql) return
+
+    const durationMs = hrtimeToMs(query.duration)
+    const normalizedSql = normalizeSql(sql)
+    const isSlow = durationMs >= this.config.slowQueryThresholdMs
+
+    const entry: SqlQueryEntry = {
+      id: randomUUID(),
+      sql,
+      normalizedSql,
+      bindings: Array.isArray(query.bindings)
+        ? (maskSensitiveData(query.bindings, this.config.maskKeys) as unknown[])
+        : [],
+      durationMs,
+      connection: String(query.connection ?? 'default'),
+      method: query.method ? String(query.method) : undefined,
+      model: query.model ? String(query.model) : undefined,
+      isSlow,
+      isDuplicate: false,
+      timestamp: Date.now(),
+    }
+
+    active.queries.push(entry)
+    active.timeline.push({
+      id: entry.id,
+      name: `sql:${entry.connection}`,
+      label: sql.length > 64 ? `${sql.slice(0, 64)}…` : sql,
+      category: 'sql',
+      startOffsetMs: Math.max(0, this.tracker.elapsedMs(active) - durationMs),
+      durationMs,
+    })
+  }
+
+  /**
+   * Records a log entry into the active HTTP request context.
+   */
+  log(level: LogLevel, message: string, context?: Record<string, unknown>): void {
+    if (!this.config.enabled || !this.config.captureLogs) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    active.logs.push({
+      id: randomUUID(),
+      level,
+      message,
+      context: context
+        ? (maskSensitiveData(context, this.config.maskKeys) as Record<string, unknown>)
+        : undefined,
+      timestamp: Date.now(),
+    })
+  }
+
+  debug(message: string, context?: Record<string, unknown>): void {
+    this.log('debug', message, context)
+  }
+
+  info(message: string, context?: Record<string, unknown>): void {
+    this.log('info', message, context)
+  }
+
+  warn(message: string, context?: Record<string, unknown>): void {
+    this.log('warn', message, context)
+  }
+
+  error(message: string, context?: Record<string, unknown>): void {
+    this.log('error', message, context)
+  }
+
+  /**
+   * Starts a named timeline measurement for the active request.
+   */
+  startMeasure(
+    name: string,
+    label = name,
+    category: TimelineSpan['category'] = 'custom'
+  ): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    active.activeMeasures.set(name, {
+      id: randomUUID(),
+      name,
+      label,
+      category,
+      startHrTime: process.hrtime.bigint(),
+    })
+  }
+
+  /**
+   * Stops a named timeline measurement and records its span.
+   */
+  stopMeasure(name: string): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const measure = active.activeMeasures.get(name)
+    if (!measure) return
+
+    active.activeMeasures.delete(name)
+    const now = process.hrtime.bigint()
+    const durationMs = Math.round((Number(now - measure.startHrTime) / 1_000_000) * 100) / 100
+    const startOffsetMs =
+      Math.round((Number(measure.startHrTime - active.startHrTime) / 1_000_000) * 100) / 100
+
+    active.timeline.push({
+      id: measure.id,
+      name: measure.name,
+      label: measure.label,
+      category: measure.category,
+      startOffsetMs: Math.max(0, startOffsetMs),
+      durationMs,
+    })
+  }
+
+  /**
+   * Records an application event into the active request.
+   */
+  recordEvent(name: string, payload?: unknown): void {
+    if (!this.config.enabled || !this.config.captureEvents) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    active.events.push({
+      id: randomUUID(),
+      name,
+      payload: payload !== undefined ? maskSensitiveData(payload, this.config.maskKeys) : undefined,
+      timestamp: Date.now(),
+      offsetMs: this.tracker.elapsedMs(active),
+    })
+  }
+
+  /**
+   * Records an unhandled or caught exception on the active request.
+   */
+  recordException(err: unknown): void {
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const errorObj = err as Record<string, any>
+    const exception: ExceptionData = {
+      name: errorObj?.name ? String(errorObj.name) : 'Error',
+      message: errorObj?.message ? String(errorObj.message) : String(err),
+      status: typeof errorObj?.status === 'number' ? errorObj.status : undefined,
+      code: errorObj?.code ? String(errorObj.code) : undefined,
+      stack: errorObj?.stack ? String(errorObj.stack) : undefined,
+    }
+    active.exception = exception
+    this.log('error', `${exception.name}: ${exception.message}`, {
+      status: exception.status,
+      code: exception.code,
+    })
+  }
+
+  /**
+   * Finalizes and stores a complete RequestProfile for the finished HTTP request.
+   */
+  finalizeRequest(
+    ctx: HttpContext,
+    active: ActiveRequestContext,
+    router?: unknown,
+    responseSize?: number
+  ): RequestProfile {
+    // Close any unclosed custom measures automatically
+    for (const name of Array.from(active.activeMeasures.keys())) {
+      this.stopMeasure(name)
+    }
+
+    const durationMs = this.tracker.elapsedMs(active)
+
+    // Duplicate / N+1 query detection
+    const counts = new Map<string, number>()
+    if (this.config.detectDuplicateQueries) {
+      for (const q of active.queries) {
+        counts.set(q.normalizedSql, (counts.get(q.normalizedSql) ?? 0) + 1)
+      }
+    }
+
+    let duplicateCount = 0
+    let slowCount = 0
+    let totalSqlMs = 0
+
+    for (const q of active.queries) {
+      totalSqlMs += q.durationMs
+      if (q.isSlow) slowCount++
+      const count = counts.get(q.normalizedSql) ?? 1
+      if (count > 1) {
+        q.isDuplicate = true
+        q.duplicateCount = count
+        duplicateCount++
+      }
+    }
+
+    const mem = process.memoryUsage()
+    const route = ctx.route as any
+    const routePattern = route?.pattern ? String(route.pattern) : undefined
+    const routeName = route?.name ? String(route.name) : undefined
+    const controller = route?.handler ? formatHandler(route.handler) : undefined
+
+    const rawHeaders = ctx.request.headers()
+    const rawQuery = ctx.request.qs()
+    const rawParams = ctx.request.params()
+    const rawBody = safeBody(ctx)
+    const rawResHeaders = ctx.response.getHeaders()
+    const contentTypeHeader = ctx.response.getHeader('content-type')
+
+    const profile: RequestProfile = {
+      id: active.id,
+      timestamp: active.startTimestamp,
+      method: ctx.request.method(),
+      url: ctx.request.url(true),
+      path: ctx.request.url(false),
+      statusCode: ctx.response.getStatus(),
+      durationMs,
+      routePattern,
+      routeName,
+      controller,
+      ip: ctx.request.ip(),
+      contentType: contentTypeHeader ? String(contentTypeHeader) : undefined,
+      responseSize,
+      memory: {
+        rss: mem.rss,
+        heapUsed: mem.heapUsed,
+        heapTotal: mem.heapTotal,
+        external: mem.external,
+      },
+      request: {
+        headers: maskSensitiveData(rawHeaders, this.config.maskKeys) as Record<string, unknown>,
+        query: maskSensitiveData(rawQuery, this.config.maskKeys) as Record<string, unknown>,
+        params: maskSensitiveData(rawParams, this.config.maskKeys) as Record<string, unknown>,
+        body: maskSensitiveData(rawBody, this.config.maskKeys),
+      },
+      response: {
+        headers: maskSensitiveData(rawResHeaders, this.config.maskKeys) as Record<string, unknown>,
+      },
+      sql: {
+        queries: active.queries,
+        totalDurationMs: Math.round(totalSqlMs * 100) / 100,
+        duplicateCount,
+        slowCount,
+      },
+      session: collectSession(ctx, this.config),
+      auth: collectAuth(ctx, this.config),
+      logs: active.logs,
+      timeline: active.timeline,
+      events: active.events,
+      routes: collectRoutes(router, routePattern),
+      exception: active.exception,
+      app: {
+        nodeVersion: process.version,
+        env: process.env.NODE_ENV ?? 'development',
+        platform: `${process.platform} (${process.arch})`,
+        uptimeSec: Math.round(process.uptime()),
+      },
+    }
+
+    this.storage.save(profile)
+    return profile
+  }
+
+  getProfile(id: string): RequestProfile | undefined {
+    return this.storage.get(id)
+  }
+
+  listSummaries(): RequestSummary[] {
+    return this.storage.listSummaries()
+  }
+
+  clear(): void {
+    this.storage.clear()
+  }
+}
+
+function safeBody(ctx: HttpContext): unknown {
+  try {
+    return ctx.request.body()
+  } catch {
+    return undefined
+  }
+}

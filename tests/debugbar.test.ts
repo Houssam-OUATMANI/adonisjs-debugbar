@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { Debugbar } from '../src/debugbar.js'
+import DebugbarMiddleware from '../src/middleware/debugbar_middleware.js'
+import { MemoryStorage } from '../src/storage/memory_storage.js'
+import { injectDebugbarIntoHtml, renderDebugbarHtml } from '../src/ui/render_script.js'
+import { hrtimeToMs, maskSensitiveData, normalizeSql } from '../src/utils/mask.js'
+
+describe('Utils: maskSensitiveData, normalizeSql, hrtimeToMs', () => {
+  it('masks sensitive keys recursively and handles circular references', () => {
+    const obj: Record<string, unknown> = {
+      username: 'arox',
+      password: 'super-secret-password',
+      nested: {
+        api_key: '12345',
+        authorization: 'Bearer abc',
+        safe: 'ok',
+      },
+    }
+    obj.self = obj
+
+    const masked = maskSensitiveData(obj, ['password', 'api_key', 'authorization']) as Record<
+      string,
+      any
+    >
+
+    assert.equal(masked.username, 'arox')
+    assert.equal(masked.password, '********')
+    assert.equal(masked.nested.api_key, '********')
+    assert.equal(masked.nested.authorization, '********')
+    assert.equal(masked.nested.safe, 'ok')
+    assert.equal(masked.self, '[Circular]')
+  })
+
+  it('normalizes SQL queries for N+1 duplicate detection', () => {
+    const q1 = normalizeSql("SELECT * FROM users WHERE id = 42 AND status = 'active'")
+    const q2 = normalizeSql("SELECT   * FROM users WHERE id = 99 AND status = 'pending'")
+    assert.equal(q1, q2)
+    assert.equal(q1, 'SELECT * FROM users WHERE id = ? AND status = ?')
+  })
+
+  it('converts hrtime tuples and numbers to milliseconds', () => {
+    assert.equal(hrtimeToMs([0, 12_500_000]), 12.5)
+    assert.equal(hrtimeToMs(45.678), 45.68)
+    assert.equal(hrtimeToMs(undefined), 0)
+  })
+})
+
+describe('MemoryStorage', () => {
+  it('evicts oldest profiles when exceeding maxRequests', () => {
+    const storage = new MemoryStorage(2)
+    const base = {
+      timestamp: Date.now(),
+      method: 'GET',
+      url: '/',
+      path: '/',
+      statusCode: 200,
+      durationMs: 10,
+      memory: { rss: 1, heapUsed: 1, heapTotal: 1, external: 0 },
+      request: { headers: {}, query: {}, params: {}, body: undefined },
+      response: { headers: {} },
+      sql: { queries: [], totalDurationMs: 0, duplicateCount: 0, slowCount: 0 },
+      session: { available: false, values: {}, flashMessages: {}, cookies: {} },
+      auth: { available: false, authenticated: false },
+      logs: [],
+      timeline: [],
+      events: [],
+      routes: [],
+      app: { nodeVersion: 'v24.0.0', env: 'test', platform: 'win32', uptimeSec: 1 },
+    }
+
+    storage.save({ ...base, id: 'req-1' })
+    storage.save({ ...base, id: 'req-2' })
+    storage.save({ ...base, id: 'req-3' })
+
+    assert.equal(storage.size(), 2)
+    assert.equal(storage.get('req-1'), undefined)
+    assert.equal(storage.latest()?.id, 'req-3')
+    assert.deepEqual(
+      storage.listSummaries().map((s) => s.id),
+      ['req-3', 'req-2']
+    )
+  })
+})
+
+describe('Debugbar Engine & Collectors', () => {
+  it('records SQL queries, detects slow & N+1 duplicates, logs, timeline, and events', async () => {
+    const debugbar = new Debugbar({
+      enabled: true,
+      slowQueryThresholdMs: 50,
+      detectDuplicateQueries: true,
+    })
+
+    const active = debugbar.createRequestContext()
+    const fakeCtx = {
+      request: {
+        method: () => 'GET',
+        url: (qs?: boolean) => (qs ? '/users?page=1' : '/users'),
+        headers: () => ({ host: 'localhost:3333', authorization: 'Bearer secret' }),
+        qs: () => ({ page: '1' }),
+        params: () => ({}),
+        body: () => ({}),
+        ip: () => '127.0.0.1',
+        cookiesList: () => ({ session_id: 'abc' }),
+      },
+      response: {
+        getStatus: () => 200,
+        getHeaders: () => ({ 'content-type': 'text/html' }),
+        getHeader: (k: string) => (k === 'content-type' ? 'text/html' : undefined),
+      },
+      route: { pattern: '/users', name: 'users.index', handler: 'UsersController.index' },
+      session: {
+        sessionId: 'sess-123',
+        driverName: 'cookie',
+        all: () => ({ theme: 'dark', token: 'hidden' }),
+        flashMessages: { all: () => ({ success: 'Saved!' }) },
+      },
+      auth: {
+        isAuthenticated: true,
+        defaultGuard: 'web',
+        user: { id: 1, email: 'arox@adonisjs.com', password: 'hash' },
+      },
+    } as any
+
+    const fakeRouter = {
+      toJSON: () => ({
+        root: [
+          {
+            pattern: '/users',
+            name: 'users.index',
+            methods: ['GET'],
+            handler: { reference: 'UsersController.index' },
+            middleware: [],
+          },
+        ],
+      }),
+    }
+
+    const profile = await debugbar.tracker.run(active, async () => {
+      debugbar.startMeasure('render', 'Render Users View', 'view')
+      debugbar.recordQuery({
+        sql: 'SELECT * FROM users WHERE id = 1',
+        bindings: [1],
+        duration: [0, 10_000_000],
+        connection: 'pg',
+        model: 'User',
+      })
+      debugbar.recordQuery({
+        sql: 'SELECT * FROM users WHERE id = 2',
+        bindings: [2],
+        duration: [0, 75_000_000],
+        connection: 'pg',
+        model: 'User',
+      })
+      debugbar.info('Fetched users', { count: 2, api_key: 'xyz' })
+      debugbar.recordEvent('user:listed', { count: 2 })
+      debugbar.stopMeasure('render')
+
+      return debugbar.finalizeRequest(fakeCtx, active, fakeRouter, 512)
+    })
+
+    assert.equal(profile.sql.queries.length, 2)
+    assert.equal(profile.sql.slowCount, 1)
+    assert.equal(profile.sql.duplicateCount, 2)
+    assert.equal(profile.request.headers.authorization, '********')
+    assert.equal(profile.session.values.token, '********')
+    assert.equal(profile.auth.authenticated, true)
+    assert.equal(profile.auth.user?.password, '********')
+    assert.equal(profile.logs.length, 1)
+    assert.equal(profile.logs[0].context?.api_key, '********')
+    assert.equal(profile.events.length, 1)
+    assert.equal(profile.routes[0].isCurrent, true)
+    assert.ok(profile.timeline.length >= 3)
+  })
+})
+
+describe('UI Renderer & Middleware', () => {
+  it('renders JetBrains Mono with active ligatures and safely injects into HTML', () => {
+    const debugbar = new Debugbar({ enabled: true })
+    const active = debugbar.createRequestContext()
+    const profile = debugbar.finalizeRequest(
+      {
+        request: {
+          method: () => 'GET',
+          url: () => '/',
+          headers: () => ({}),
+          qs: () => ({}),
+          params: () => ({}),
+          body: () => undefined,
+          ip: () => '127.0.0.1',
+          cookiesList: () => ({}),
+        },
+        response: {
+          getStatus: () => 200,
+          getHeaders: () => ({}),
+          getHeader: () => 'text/html',
+        },
+      } as any,
+      active
+    )
+
+    const snippet = renderDebugbarHtml(profile, '/__debugbar')
+    assert.ok(snippet.includes('JetBrains+Mono'))
+    assert.ok(snippet.includes('font-feature-settings: \\"liga\\" 1, \\"calt\\" 1'))
+    assert.ok(snippet.includes('font-variant-ligatures: contextual common-ligatures'))
+
+    const html = '<!doctype html><html><body><h1>Hello</h1></body></html>'
+    const out = injectDebugbarIntoHtml(html, snippet)
+    assert.ok(out.includes('<adonis-debugbar id="__adonis_debugbar__"></adonis-debugbar>'))
+    assert.ok(out.endsWith('</body></html>'))
+  })
+
+  it('middleware injects debugbar into HTML response and sets X-Debugbar-Id', async () => {
+    const debugbar = new Debugbar({ enabled: true })
+    const middleware = new DebugbarMiddleware()
+    const headers: Record<string, string> = {}
+    let sentBody = '<html><body><p>AdonisJS 7</p></body></html>'
+
+    const ctx = {
+      containerResolver: {
+        make: async (key: string) => {
+          if (key === 'debugbar') return debugbar
+          if (key === 'router') return { toJSON: () => [] }
+          return undefined
+        },
+      },
+      request: {
+        method: () => 'GET',
+        url: () => '/dashboard',
+        headers: () => ({}),
+        qs: () => ({}),
+        params: () => ({}),
+        body: () => undefined,
+        ip: () => '127.0.0.1',
+        cookiesList: () => ({}),
+      },
+      response: {
+        content: [sentBody, true],
+        getBody: () => sentBody,
+        getStatus: () => 200,
+        getHeaders: () => ({}),
+        getHeader: () => undefined,
+        header: (k: string, v: string) => {
+          headers[k] = v
+        },
+        send: (body: string) => {
+          sentBody = body
+        },
+      },
+    } as any
+
+    await middleware.handle(ctx, async () => {})
+
+    assert.ok(headers['X-Debugbar-Id'])
+    assert.ok(sentBody.includes('<adonis-debugbar id="__adonis_debugbar__"></adonis-debugbar>'))
+    assert.equal(debugbar.listSummaries().length, 1)
+  })
+})
