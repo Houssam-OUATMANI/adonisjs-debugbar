@@ -4,6 +4,7 @@ import type { LogLevel, ViewKind } from '../types.js'
 const LOGGER_HOOKED = Symbol.for('adonis-debugbar.loggerHooked')
 const VIEW_HOOKED = Symbol.for('adonis-debugbar.viewHooked')
 const LOADER_HOOKED = Symbol.for('adonis-debugbar.loaderHooked')
+const COMPILER_HOOKED = Symbol.for('adonis-debugbar.compilerHooked')
 const INERTIA_HOOKED = Symbol.for('adonis-debugbar.inertiaHooked')
 
 const LOG_LEVEL_MAP: Record<string, LogLevel> = {
@@ -70,13 +71,43 @@ function parsePinoArgs(args: unknown[]): { message: string; context?: Record<str
 
 /**
  * Classifies an Edge template path into layout, component, partial, or template.
+ * In AdonisJS 7 / Edge v6, `@layouts.*` are layouts and `@form`, `@field.root`,
+ * `@!button`, `@link`, etc. resolve to components/templates.
  */
 export function classifyEdgeTemplate(templatePath: string): ViewKind {
   const normalized = templatePath.replace(/\\/g, '/').toLowerCase()
   if (normalized.includes('layout')) return 'layout'
-  if (normalized.includes('component')) return 'component'
   if (normalized.includes('partial') || normalized.includes('include')) return 'partial'
-  return 'template'
+  if (normalized.includes('component') || normalized.includes('template')) return 'component'
+  return 'component'
+}
+
+/**
+ * Wraps Edge's compiler (`asyncCompiler` / `compiler`) so cached layouts, components,
+ * and partials are still captured on every request.
+ */
+function hookEdgeCompiler(compiler: any, debugbar: Debugbar): void {
+  if (!compiler || typeof compiler !== 'object' || compiler[COMPILER_HOOKED]) {
+    return
+  }
+  compiler[COMPILER_HOOKED] = true
+
+  if (typeof compiler.compile === 'function') {
+    const originalCompile = compiler.compile
+    compiler.compile = function patchedCompile(templatePath: string) {
+      const start = process.hrtime.bigint()
+      const result = originalCompile.apply(this, arguments)
+      try {
+        const durationMs =
+          Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
+        const name = String(templatePath)
+        debugbar.recordView(name, undefined, durationMs, 'edge', classifyEdgeTemplate(name))
+      } catch {
+        // Ignore hook errors
+      }
+      return result
+    }
+  }
 }
 
 /**
@@ -128,10 +159,17 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
     return
   }
 
-  // Hook the underlying Edge loader (layouts, components, partials) if available
-  const loader = view.edge?.loader ?? view.loader ?? view.renderer?.edge?.loader
+  // Hook the underlying Edge loader & compilers (layouts, components, partials)
+  const edgeInstance = view.edge ?? view.renderer?.edge ?? view
+  const loader = edgeInstance?.loader ?? view.loader
   if (loader) {
     hookEdgeLoader(loader, debugbar)
+  }
+  if (edgeInstance?.asyncCompiler) {
+    hookEdgeCompiler(edgeInstance.asyncCompiler, debugbar)
+  }
+  if (edgeInstance?.compiler) {
+    hookEdgeCompiler(edgeInstance.compiler, debugbar)
   }
 
   if (view[VIEW_HOOKED]) {
