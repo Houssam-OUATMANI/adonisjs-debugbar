@@ -9,12 +9,16 @@ declare module '@adonisjs/core/types' {
 }
 
 export default class DebugbarProvider {
-  constructor(protected app: ApplicationService) {}
+  constructor(protected app: any) {}
+
+  private get appService(): ApplicationService {
+    return this.app
+  }
 
   register(): void {
-    this.app.container.singleton('debugbar', () => {
-      const config = this.app.config.get<Partial<DebugbarConfig>>('debugbar', {})
-      const defaultEnabled = config.enabled ?? this.app.inDev
+    this.appService.container.singleton('debugbar', () => {
+      const config = this.appService.config.get<Partial<DebugbarConfig>>('debugbar', {})
+      const defaultEnabled = config.enabled ?? this.appService.inDev
       return new Debugbar({
         ...config,
         enabled: defaultEnabled,
@@ -23,15 +27,15 @@ export default class DebugbarProvider {
   }
 
   async boot(): Promise<void> {
-    const debugbar = await this.app.container.make('debugbar')
+    const debugbar = await this.appService.container.make('debugbar')
     if (!debugbar.isEnabled()) {
       return
     }
 
-    const emitter = await this.app.container.make('emitter')
+    const emitter = await this.appService.container.make('emitter')
     debugbar.hookEmitter(emitter as any)
 
-    const router = await this.app.container.make('router')
+    const router = await this.appService.container.make('router')
     const prefix = debugbar.config.routePrefix
 
     router.get(`${prefix}/api/requests`, async ({ response }) => {

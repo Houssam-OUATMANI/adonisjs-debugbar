@@ -66,6 +66,7 @@ describe('MemoryStorage', () => {
       timeline: [],
       events: [],
       routes: [],
+      validation: { count: 0, source: 'none' as const, errors: [] },
       app: { nodeVersion: 'v24.0.0', env: 'test', platform: 'win32', uptimeSec: 1 },
     }
 
@@ -113,7 +114,12 @@ describe('Debugbar Engine & Collectors', () => {
         sessionId: 'sess-123',
         driverName: 'cookie',
         all: () => ({ theme: 'dark', token: 'hidden' }),
-        flashMessages: { all: () => ({ success: 'Saved!' }) },
+        flashMessages: {
+          all: () => ({
+            success: 'Saved!',
+            inputErrorsBag: { email: ['The email field must be a valid email address'] },
+          }),
+        },
       },
       auth: {
         isAuthenticated: true,
@@ -170,6 +176,9 @@ describe('Debugbar Engine & Collectors', () => {
     assert.equal(profile.logs[0].context?.api_key, '********')
     assert.equal(profile.events.length, 1)
     assert.equal(profile.routes[0].isCurrent, true)
+    assert.equal(profile.validation.count, 1)
+    assert.equal(profile.validation.source, 'flash')
+    assert.equal(profile.validation.errors[0].field, 'email')
     assert.ok(profile.timeline.length >= 3)
   })
 })
@@ -205,6 +214,8 @@ describe('UI Renderer & Middleware', () => {
     assert.ok(snippet.includes('font-variant-ligatures: contextual common-ligatures'))
     assert.ok(snippet.includes('[data-theme=\\"light\\"]'))
     assert.ok(snippet.includes('data-theme-toggle'))
+    assert.ok(snippet.includes('AdonisJS'))
+    assert.ok(snippet.includes('m13.333 1.333'))
     assert.ok(!/[⏱🗄👤📋💾▾]/.test(snippet))
 
     const html = '<!doctype html><html><body><h1>Hello</h1></body></html>'

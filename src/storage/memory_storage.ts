@@ -49,6 +49,7 @@ export class MemoryStorage {
         queryCount: p.sql.queries.length,
         duplicateQueryCount: p.sql.duplicateCount,
         logCount: p.logs.length,
+        validationErrorCount: p.validation.count,
         hasException: Boolean(p.exception),
         routePattern: p.routePattern,
       })

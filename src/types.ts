@@ -133,6 +133,18 @@ export interface AuthData {
   user?: Record<string, unknown> | null
 }
 
+export interface ValidationErrorEntry {
+  field: string
+  rule?: string
+  message: string
+}
+
+export interface ValidationData {
+  count: number
+  source: 'exception' | 'flash' | 'manual' | 'none'
+  errors: ValidationErrorEntry[]
+}
+
 export interface ExceptionData {
   name: string
   message: string
@@ -184,6 +196,7 @@ export interface RequestProfile {
   timeline: TimelineSpan[]
   events: EventEntry[]
   routes: RouteInfo[]
+  validation: ValidationData
   exception?: ExceptionData
   app: {
     nodeVersion: string
@@ -205,6 +218,7 @@ export interface RequestSummary {
   queryCount: number
   duplicateQueryCount: number
   logCount: number
+  validationErrorCount: number
   hasException: boolean
   routePattern?: string
 }

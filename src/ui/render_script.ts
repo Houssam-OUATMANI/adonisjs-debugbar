@@ -43,7 +43,9 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         open: false,
         collapsed: false,
         theme: savedTheme === 'light' ? 'light' : 'dark',
-        activeTab: INITIAL_PROFILE.exception ? 'exception' : 'overview',
+        activeTab: INITIAL_PROFILE.exception
+          ? 'exception'
+          : (INITIAL_PROFILE.validation && INITIAL_PROFILE.validation.count > 0 ? 'validation' : 'overview'),
         profile: INITIAL_PROFILE,
         history: [],
         sqlFilter: 'all',
@@ -354,6 +356,33 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         '</tbody></table></div>';
     }
 
+    renderValidation(p) {
+      const v = p.validation || { count: 0, source: 'none', errors: [] };
+      if (!v.errors.length) {
+        return '<div class="adb-empty">No validation errors recorded for this request.</div>';
+      }
+      return \`
+        <div class="adb-section">
+          <div class="adb-section-title">
+            <span>Validation Errors (\${v.count})</span>
+            <span class="adb-badge adb-badge-amber">Source: \${this.esc(v.source)}</span>
+          </div>
+          <table class="adb-table">
+            <thead><tr><th>Field</th><th>Rule</th><th>Message</th></tr></thead>
+            <tbody>
+              \${v.errors.map(err => \`
+                <tr>
+                  <td class="adb-kv-key">\${this.esc(err.field)}</td>
+                  <td>\${err.rule ? '<span class="adb-badge adb-badge-indigo">' + this.esc(err.rule) + '</span>' : '-'}</td>
+                  <td><span class="adb-badge adb-badge-red">\${this.esc(err.message)}</span></td>
+                </tr>
+              \`).join('')}
+            </tbody>
+          </table>
+        </div>
+      \`;
+    }
+
     renderException(p) {
       if (!p.exception) return '<div class="adb-empty">No exceptions thrown during this request.</div>';
       return \`
@@ -373,6 +402,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         case 'logs': return this.renderLogs(p);
         case 'routes': return this.renderRoutes(p);
         case 'events': return this.renderEvents(p);
+        case 'validation': return this.renderValidation(p);
         case 'exception': return this.renderException(p);
         default: return this.renderOverview(p);
       }
@@ -382,9 +412,11 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       const p = this.state.profile;
       const tone = this.statusTone(p.statusCode);
       const authLabel = p.auth.available ? (p.auth.authenticated ? (p.auth.user?.email || p.auth.user?.id || 'Auth') : 'Guest') : 'No Auth';
+      const valCount = (p.validation && p.validation.count) || 0;
       const tabs = [
         { id: 'overview', label: 'Overview' },
         { id: 'sql', label: 'SQL (' + p.sql.queries.length + ')' },
+        { id: 'validation', label: 'Validation' + (valCount ? ' (' + valCount + ')' : '') },
         { id: 'timeline', label: 'Timeline' },
         { id: 'auth', label: 'Auth' },
         { id: 'session', label: 'Session' },
@@ -395,7 +427,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       if (p.exception) tabs.unshift({ id: 'exception', label: 'Exception!' });
 
       const svg = (path) => '<span class="adb-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg></span>';
-      const adonisIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 19h20L12 2z"/><path d="M12 9l-4 7h8l-4-7z"/></svg>';
+      const adonisIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="m13.333 1.333-.596 1.193-2.404 4.807L8 2.667l-8 16h4.667l-2 4H24zm0 2.982 8.51 17.018H4.823l1.334-2.666H16l-4.922-9.843z"/></svg>';
       const icons = {
         clock: svg('<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>'),
         db: svg('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>'),
@@ -439,7 +471,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         <div class="adb-pill-wrap \${this.state.collapsed ? 'collapsed' : ''}">
           <button class="adb-logo-btn" data-toggle-open title="Toggle AdonisJS Debugbar">
             \${adonisIcon}
-            \${this.state.collapsed ? '' : '<span>Adonis</span>'}
+            \${this.state.collapsed ? '' : '<span>AdonisJS</span>'}
           </button>
           \${this.state.collapsed ? '' : \`
             <button class="adb-pill-item" data-open-tab="overview">
@@ -456,6 +488,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
             <button class="adb-pill-item" data-open-tab="auth">\${icons.user}<span>\${this.esc(authLabel)}</span></button>
             <button class="adb-pill-item" data-open-tab="logs">\${icons.logs}<span>\${p.logs.length}</span></button>
             <button class="adb-pill-item" data-open-tab="overview">\${icons.mem}<span>\${this.formatBytes(p.memory.heapUsed)}</span></button>
+            \${valCount ? '<button class="adb-pill-item" data-open-tab="validation"><span class="adb-badge adb-badge-amber">Validation (' + valCount + ')</span></button>' : ''}
             \${p.exception ? '<button class="adb-pill-item" data-open-tab="exception"><span class="adb-badge adb-badge-red">ERR</span></button>' : ''}
             <div class="adb-sep"></div>
             <button class="adb-pill-item" data-theme-toggle title="Toggle Light/Dark Theme">\${themeIcon}</button>

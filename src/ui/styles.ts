@@ -3,18 +3,18 @@
  */
 export const DEBUGBAR_STYLES = `
 :host {
-  --adb-bg: rgba(15, 15, 23, 0.94);
-  --adb-bg-solid: #0f0f17;
-  --adb-surface: #161622;
-  --adb-surface-2: #1e1e2e;
-  --adb-border: #2a2a3e;
-  --adb-border-strong: #3a3a54;
-  --adb-text: #f1f1f7;
-  --adb-text-muted: #9898b0;
-  --adb-text-dim: #6c6c84;
-  --adb-indigo: #5a45ff;
-  --adb-indigo-light: #8b7fff;
-  --adb-indigo-soft: rgba(90, 69, 255, 0.16);
+  --adb-bg: rgba(13, 13, 16, 0.95);
+  --adb-bg-solid: #0d0d10;
+  --adb-surface: #15151b;
+  --adb-surface-2: #1d1d26;
+  --adb-border: #282834;
+  --adb-border-strong: #373748;
+  --adb-text: #ffffff;
+  --adb-text-muted: #9b9bb2;
+  --adb-text-dim: #6f6f87;
+  --adb-indigo: #5943ff;
+  --adb-indigo-light: #8978ff;
+  --adb-indigo-soft: rgba(89, 67, 255, 0.16);
   --adb-green: #10b981;
   --adb-green-soft: rgba(16, 185, 129, 0.14);
   --adb-amber: #f59e0b;
@@ -50,12 +50,12 @@ export const DEBUGBAR_STYLES = `
   --adb-surface-2: #ededf6;
   --adb-border: #e2e2ee;
   --adb-border-strong: #cfcfe2;
-  --adb-text: #181826;
+  --adb-text: #0d0d10;
   --adb-text-muted: #5a5a72;
   --adb-text-dim: #7b7b94;
-  --adb-indigo: #5a45ff;
-  --adb-indigo-light: #4a35e8;
-  --adb-indigo-soft: rgba(90, 69, 255, 0.11);
+  --adb-indigo: #5943ff;
+  --adb-indigo-light: #4933f0;
+  --adb-indigo-soft: rgba(89, 67, 255, 0.11);
   --adb-green: #059669;
   --adb-green-soft: rgba(5, 150, 105, 0.12);
   --adb-amber: #d97706;

@@ -1,5 +1,11 @@
 import type { HttpContext } from '@adonisjs/core/http'
-import type { AuthData, DebugbarConfig, RouteInfo, SessionData } from '../types.js'
+import type {
+  AuthData,
+  DebugbarConfig,
+  RouteInfo,
+  SessionData,
+  ValidationErrorEntry,
+} from '../types.js'
 import { maskSensitiveData } from '../utils/mask.js'
 
 /**
@@ -117,6 +123,63 @@ export function formatHandler(handler: unknown): string {
     if (typeof h.name === 'string') return h.name
   }
   return 'Closure'
+}
+
+/**
+ * Extracts VineJS / AdonisJS validation errors from session flashMessages
+ * (`errorsBag`, `inputErrorsBag`, `errors`).
+ */
+export function collectFlashValidationErrors(flashMessages: Record<string, unknown>): ValidationErrorEntry[] {
+  const entries: ValidationErrorEntry[] = []
+
+  const extractFromBag = (bag: unknown) => {
+    if (!bag || typeof bag !== 'object') return
+
+    if (Array.isArray(bag)) {
+      for (const item of bag) {
+        if (item && typeof item === 'object') {
+          const obj = item as Record<string, unknown>
+          entries.push({
+            field: String(obj.field ?? 'general'),
+            rule: obj.rule ? String(obj.rule) : undefined,
+            message: String(obj.message ?? JSON.stringify(obj)),
+          })
+        } else if (typeof item === 'string') {
+          entries.push({ field: 'general', message: item })
+        }
+      }
+      return
+    }
+
+    for (const [field, val] of Object.entries(bag as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        for (const msg of val) {
+          if (msg && typeof msg === 'object') {
+            const obj = msg as Record<string, unknown>
+            entries.push({
+              field: String(obj.field ?? field),
+              rule: obj.rule ? String(obj.rule) : undefined,
+              message: String(obj.message ?? JSON.stringify(obj)),
+            })
+          } else {
+            entries.push({ field, message: String(msg) })
+          }
+        }
+      } else if (typeof val === 'string') {
+        entries.push({ field, message: val })
+      }
+    }
+  }
+
+  extractFromBag(flashMessages.inputErrorsBag)
+  if (entries.length === 0) {
+    extractFromBag(flashMessages.errorsBag)
+  }
+  if (entries.length === 0) {
+    extractFromBag(flashMessages.errors)
+  }
+
+  return entries
 }
 
 function safeCall<T>(fn: () => T): T | undefined {

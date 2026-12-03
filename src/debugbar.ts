@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { HttpContext } from '@adonisjs/core/http'
 import { defineConfig } from './config.js'
-import { collectAuth, collectRoutes, collectSession, formatHandler } from './collectors/context_collectors.js'
+import {
+  collectAuth,
+  collectFlashValidationErrors,
+  collectRoutes,
+  collectSession,
+  formatHandler,
+} from './collectors/context_collectors.js'
 import { RequestTracker, type ActiveRequestContext } from './context/request_tracker.js'
 import { MemoryStorage } from './storage/memory_storage.js'
 import type {
@@ -12,6 +18,7 @@ import type {
   RequestSummary,
   SqlQueryEntry,
   TimelineSpan,
+  ValidationErrorEntry,
 } from './types.js'
 import { hrtimeToMs, maskSensitiveData, normalizeSql } from './utils/mask.js'
 
@@ -62,6 +69,7 @@ export class Debugbar {
       timeline: [],
       events: [],
       activeMeasures: new Map(),
+      validationErrors: [],
     }
   }
 
@@ -231,6 +239,19 @@ export class Debugbar {
   }
 
   /**
+   * Records validation errors manually or from an exception.
+   */
+  recordValidationErrors(
+    errors: ValidationErrorEntry[],
+    source: 'exception' | 'flash' | 'manual' = 'manual'
+  ): void {
+    const active = this.tracker.getCurrent()
+    if (!active || !Array.isArray(errors) || errors.length === 0) return
+    active.validationErrors.push(...errors)
+    active.validationSource = source
+  }
+
+  /**
    * Records an unhandled or caught exception on the active request.
    */
   recordException(err: unknown): void {
@@ -238,6 +259,24 @@ export class Debugbar {
     if (!active) return
 
     const errorObj = err as Record<string, any>
+
+    // Capture VineJS / AdonisJS E_VALIDATION_ERROR messages
+    if (
+      errorObj &&
+      (errorObj.code === 'E_VALIDATION_ERROR' || Array.isArray(errorObj.messages))
+    ) {
+      const msgs = Array.isArray(errorObj.messages) ? errorObj.messages : []
+      const mapped: ValidationErrorEntry[] = msgs.map((m: any) => ({
+        field: String(m?.field ?? 'general'),
+        rule: m?.rule ? String(m.rule) : undefined,
+        message: String(m?.message ?? m),
+      }))
+      if (mapped.length > 0) {
+        active.validationErrors.push(...mapped)
+        active.validationSource = 'exception'
+      }
+    }
+
     const exception: ExceptionData = {
       name: errorObj?.name ? String(errorObj.name) : 'Error',
       message: errorObj?.message ? String(errorObj.message) : String(err),
@@ -304,6 +343,17 @@ export class Debugbar {
     const rawResHeaders = ctx.response.getHeaders()
     const contentTypeHeader = ctx.response.getHeader('content-type')
 
+    const session = collectSession(ctx, this.config)
+    const flashValidationErrors = collectFlashValidationErrors(session.flashMessages)
+    const validationErrors =
+      active.validationErrors.length > 0 ? active.validationErrors : flashValidationErrors
+    const validationSource =
+      active.validationErrors.length > 0
+        ? (active.validationSource ?? 'manual')
+        : flashValidationErrors.length > 0
+          ? 'flash'
+          : 'none'
+
     const profile: RequestProfile = {
       id: active.id,
       timestamp: active.startTimestamp,
@@ -339,12 +389,17 @@ export class Debugbar {
         duplicateCount,
         slowCount,
       },
-      session: collectSession(ctx, this.config),
+      session,
       auth: collectAuth(ctx, this.config),
       logs: active.logs,
       timeline: active.timeline,
       events: active.events,
       routes: collectRoutes(router, routePattern),
+      validation: {
+        count: validationErrors.length,
+        source: validationSource,
+        errors: validationErrors,
+      },
       exception: active.exception,
       app: {
         nodeVersion: process.version,
