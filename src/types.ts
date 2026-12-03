@@ -82,10 +82,14 @@ export interface SqlQueryEntry {
   timestamp: number
 }
 
+export type ViewKind = 'view' | 'layout' | 'component' | 'partial' | 'template'
+
 export interface ViewEntry {
   id: string
   engine: 'edge' | 'inertia' | 'custom'
+  kind: ViewKind
   template: string
+  resolvedPath?: string
   durationMs: number
   data?: Record<string, unknown>
   timestamp: number

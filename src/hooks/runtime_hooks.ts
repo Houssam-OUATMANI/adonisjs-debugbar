@@ -1,8 +1,9 @@
 import type { Debugbar } from '../debugbar.js'
-import type { LogLevel } from '../types.js'
+import type { LogLevel, ViewKind } from '../types.js'
 
 const LOGGER_HOOKED = Symbol.for('adonis-debugbar.loggerHooked')
 const VIEW_HOOKED = Symbol.for('adonis-debugbar.viewHooked')
+const LOADER_HOOKED = Symbol.for('adonis-debugbar.loaderHooked')
 const INERTIA_HOOKED = Symbol.for('adonis-debugbar.inertiaHooked')
 
 const LOG_LEVEL_MAP: Record<string, LogLevel> = {
@@ -68,10 +69,72 @@ function parsePinoArgs(args: unknown[]): { message: string; context?: Record<str
 }
 
 /**
- * Wraps `ctx.view` (Edge.js) to capture rendered template names, state data, and duration.
+ * Classifies an Edge template path into layout, component, partial, or template.
+ */
+export function classifyEdgeTemplate(templatePath: string): ViewKind {
+  const normalized = templatePath.replace(/\\/g, '/').toLowerCase()
+  if (normalized.includes('layout')) return 'layout'
+  if (normalized.includes('component')) return 'component'
+  if (normalized.includes('partial') || normalized.includes('include')) return 'partial'
+  return 'template'
+}
+
+/**
+ * Wraps Edge's loader.resolve so layouts, components, and partials are captured.
+ */
+function hookEdgeLoader(loader: any, debugbar: Debugbar): void {
+  if (!loader || typeof loader !== 'object' || loader[LOADER_HOOKED]) {
+    return
+  }
+  loader[LOADER_HOOKED] = true
+
+  if (typeof loader.resolve === 'function') {
+    const originalResolve = loader.resolve
+    loader.resolve = function patchedResolve(templatePath: string) {
+      const start = process.hrtime.bigint()
+      const result = originalResolve.apply(this, arguments)
+      try {
+        const durationMs =
+          Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
+        const name = String(templatePath)
+        const resolvedPath =
+          result && typeof result === 'object' && result.templatePath
+            ? String(result.templatePath)
+            : typeof result === 'string'
+              ? result
+              : undefined
+        debugbar.recordView(
+          name,
+          undefined,
+          durationMs,
+          'edge',
+          classifyEdgeTemplate(name),
+          resolvedPath
+        )
+      } catch {
+        // Ignore hook errors
+      }
+      return result
+    }
+  }
+}
+
+/**
+ * Wraps `ctx.view` (Edge.js) to capture rendered template names, layouts, components,
+ * shared locals, state data, and duration.
  */
 export function hookEdgeView(view: any, debugbar: Debugbar): void {
-  if (!view || typeof view !== 'object' || view[VIEW_HOOKED]) {
+  if (!view || typeof view !== 'object') {
+    return
+  }
+
+  // Hook the underlying Edge loader (layouts, components, partials) if available
+  const loader = view.edge?.loader ?? view.loader ?? view.renderer?.edge?.loader
+  if (loader) {
+    hookEdgeLoader(loader, debugbar)
+  }
+
+  if (view[VIEW_HOOKED]) {
     return
   }
   view[VIEW_HOOKED] = true
@@ -84,7 +147,11 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
         return await originalRender.apply(this, arguments)
       } finally {
         const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        debugbar.recordView(String(template), state, durationMs, 'edge')
+        const mergedData =
+          view.locals && typeof view.locals === 'object'
+            ? { ...view.locals, ...(state ?? {}) }
+            : state
+        debugbar.recordView(String(template), mergedData, durationMs, 'edge', 'view')
       }
     }
   }
@@ -97,7 +164,11 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
         return originalRenderSync.apply(this, arguments)
       } finally {
         const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        debugbar.recordView(String(template), state, durationMs, 'edge')
+        const mergedData =
+          view.locals && typeof view.locals === 'object'
+            ? { ...view.locals, ...(state ?? {}) }
+            : state
+        debugbar.recordView(String(template), mergedData, durationMs, 'edge', 'view')
       }
     }
   }

@@ -434,23 +434,58 @@ export function renderDebugbarHtml(
     }
 
     renderViews(p) {
-      const views = p.views || [];
-      if (!views.length) {
+      const all = p.views || [];
+      if (!all.length) {
         return '<div class="adb-empty">No Edge or Inertia views rendered during this request.</div>';
       }
-      return views.map((v, idx) => \`
-        <div class="adb-section">
-          <div class="adb-section-title">
-            <div style="display:flex;align-items:center;gap:6px">
-              <span class="adb-badge adb-badge-indigo">#\${idx + 1}</span>
-              <span class="adb-badge adb-badge-cyan">\${this.esc(v.engine.toUpperCase())}</span>
-              <span>\${this.esc(v.template)}</span>
-            </div>
-            <span style="color:var(--adb-text-muted)">\${v.durationMs} ms</span>
-          </div>
-          \${v.data ? '<pre class="adb-pre">' + this.esc(JSON.stringify(v.data, null, 2)) + '</pre>' : '<div class="adb-empty">No template state passed</div>'}
+      const mainViews = all.filter(v => !v.kind || v.kind === 'view');
+      const layouts = all.filter(v => v.kind === 'layout');
+      const components = all.filter(v => v.kind === 'component');
+      const partials = all.filter(v => v.kind === 'partial' || v.kind === 'template');
+
+      const kindBadge = (k) => {
+        if (k === 'layout') return 'cyan';
+        if (k === 'component') return 'green';
+        if (k === 'partial') return 'amber';
+        return 'indigo';
+      };
+
+      return \`
+        <div class="adb-grid">
+          <div class="adb-card"><div class="adb-card-label">Views</div><div class="adb-card-value">\${mainViews.length}</div></div>
+          <div class="adb-card"><div class="adb-card-label">Layouts</div><div class="adb-card-value">\${layouts.length}</div></div>
+          <div class="adb-card"><div class="adb-card-label">Components</div><div class="adb-card-value">\${components.length}</div></div>
+          <div class="adb-card"><div class="adb-card-label">Partials / Includes</div><div class="adb-card-value">\${partials.length}</div></div>
         </div>
-      \`).join('');
+        \${all.length ? \`
+          <div class="adb-section">
+            <div class="adb-section-title">Loaded Templates, Layouts &amp; Components</div>
+            <table class="adb-table">
+              <thead><tr><th>Kind</th><th>Engine</th><th>Template</th><th>Duration</th><th>Resolved Path</th></tr></thead>
+              <tbody>
+                \${all.map(v => \`
+                  <tr>
+                    <td><span class="adb-badge adb-badge-\${kindBadge(v.kind || 'view')}">\${this.esc((v.kind || 'view').toUpperCase())}</span></td>
+                    <td><span class="adb-badge adb-badge-muted">\${this.esc(v.engine.toUpperCase())}</span></td>
+                    <td class="adb-kv-key">\${this.esc(v.template)}</td>
+                    <td>\${v.durationMs} ms</td>
+                    <td style="color:var(--adb-text-dim)">\${this.esc(v.resolvedPath || '-')}</td>
+                  </tr>
+                \`).join('')}
+              </tbody>
+            </table>
+          </div>
+        \` : ''}
+        \${mainViews.filter(v => v.data).map((v, idx) => \`
+          <div class="adb-section">
+            <div class="adb-section-title">
+              <span>View State #\${idx + 1}: \${this.esc(v.template)}</span>
+              <span style="color:var(--adb-text-muted)">\${v.durationMs} ms</span>
+            </div>
+            <pre class="adb-pre">\${this.esc(JSON.stringify(v.data, null, 2))}</pre>
+          </div>
+        \`).join('')}
+      \`;
     }
 
     renderMails(p) {

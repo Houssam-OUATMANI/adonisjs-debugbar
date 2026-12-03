@@ -259,7 +259,18 @@ describe('UI Renderer & Middleware', () => {
         },
       },
       view: {
-        render: async (_tpl: string, _data?: Record<string, unknown>) => sentBody,
+        locals: { appName: 'AdonisJS 7' },
+        edge: {
+          loader: {
+            resolve: (tpl: string) => ({ templatePath: `/resources/views/${tpl}.edge` }),
+          },
+        },
+        render: async (_tpl: string, _data?: Record<string, unknown>) => {
+          ctx.view.edge.loader.resolve('layouts/app')
+          ctx.view.edge.loader.resolve('components/button')
+          ctx.view.edge.loader.resolve('partials/navbar')
+          return sentBody
+        },
       },
       request: {
         method: () => 'GET',
@@ -297,12 +308,17 @@ describe('UI Renderer & Middleware', () => {
     const summaries = debugbar.listSummaries()
     assert.equal(summaries.length, 1)
     assert.equal(summaries[0].logCount, 1)
-    assert.equal(summaries[0].viewCount, 1)
+    assert.equal(summaries[0].viewCount, 4)
 
     const saved = debugbar.getProfile(headers['X-Debugbar-Id'])!
-    assert.equal(saved.views[0].template, 'pages/dashboard')
-    assert.equal(saved.views[0].engine, 'edge')
-    assert.equal(saved.views[0].data?.user, 'arox')
-    assert.equal(saved.views[0].data?.token, '********')
+    const mainView = saved.views.find((v) => v.kind === 'view')!
+    assert.equal(mainView.template, 'pages/dashboard')
+    assert.equal(mainView.engine, 'edge')
+    assert.equal(mainView.data?.appName, 'AdonisJS 7')
+    assert.equal(mainView.data?.user, 'arox')
+    assert.equal(mainView.data?.token, '********')
+    assert.equal(saved.views.find((v) => v.kind === 'layout')?.template, 'layouts/app')
+    assert.equal(saved.views.find((v) => v.kind === 'component')?.template, 'components/button')
+    assert.equal(saved.views.find((v) => v.kind === 'partial')?.template, 'partials/navbar')
   })
 })

@@ -252,35 +252,50 @@ export class Debugbar {
   }
 
   /**
-   * Records a rendered Edge / Inertia / custom view template into the active request.
+   * Records a rendered Edge / Inertia / custom view, layout, component, or partial.
    */
   recordView(
     template: string,
     data?: Record<string, unknown>,
     durationMs = 0,
-    engine: ViewEntry['engine'] = 'edge'
+    engine: ViewEntry['engine'] = 'edge',
+    kind: ViewEntry['kind'] = 'view',
+    resolvedPath?: string
   ): void {
     if (!this.config.enabled) return
     const active = this.tracker.getCurrent()
     if (!active) return
 
+    // Avoid duplicate loader entry for the exact same top-level template when already recorded
+    if (
+      kind !== 'view' &&
+      active.views.some((v) => v.template === template && v.kind === kind)
+    ) {
+      return
+    }
+
     const entry: ViewEntry = {
       id: randomUUID(),
       engine,
+      kind,
       template,
+      resolvedPath,
       durationMs: Math.round(durationMs * 100) / 100,
       data: data ? (maskSensitiveData(data, this.config.maskKeys) as Record<string, unknown>) : undefined,
       timestamp: Date.now(),
     }
     active.views.push(entry)
-    active.timeline.push({
-      id: entry.id,
-      name: `${engine}:${template}`,
-      label: `${engine.toUpperCase()} ${template}`,
-      category: 'view',
-      startOffsetMs: Math.max(0, this.tracker.elapsedMs(active) - entry.durationMs),
-      durationMs: entry.durationMs,
-    })
+
+    if (kind === 'view') {
+      active.timeline.push({
+        id: entry.id,
+        name: `${engine}:${template}`,
+        label: `${engine.toUpperCase()} ${template}`,
+        category: 'view',
+        startOffsetMs: Math.max(0, this.tracker.elapsedMs(active) - entry.durationMs),
+        durationMs: entry.durationMs,
+      })
+    }
   }
 
   /**
