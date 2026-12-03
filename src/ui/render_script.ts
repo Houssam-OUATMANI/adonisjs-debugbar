@@ -13,10 +13,15 @@ function escapeJsonForScript(data: unknown): string {
 /**
  * Generates the self-contained Shadow DOM Debugbar snippet injected into HTML responses.
  */
-export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string): string {
+export function renderDebugbarHtml(
+  profile: RequestProfile,
+  routePrefix: string,
+  standalone = false
+): string {
   const safeProfileJson = escapeJsonForScript(profile)
   const safeStyles = escapeJsonForScript(DEBUGBAR_STYLES)
   const safePrefix = escapeJsonForScript(routePrefix)
+  const safeStandalone = standalone ? 'true' : 'false'
 
   return `
 <!-- AdonisJS Debugbar -->
@@ -32,6 +37,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
   const INITIAL_PROFILE = ${safeProfileJson};
   const STYLES = ${safeStyles};
   const ROUTE_PREFIX = ${safePrefix};
+  const STANDALONE = ${safeStandalone};
 
   class AdonisDebugbarElement extends HTMLElement {
     constructor() {
@@ -40,7 +46,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       let savedTheme = 'dark';
       try { savedTheme = localStorage.getItem('adonis-debugbar-theme') || 'dark'; } catch {}
       this.state = {
-        open: false,
+        open: STANDALONE,
         collapsed: false,
         theme: savedTheme === 'light' ? 'light' : 'dark',
         activeTab: INITIAL_PROFILE.exception
@@ -53,7 +59,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         logLevel: 'all',
         logSearch: '',
         routeSearch: '',
-        drawerHeight: 460
+        drawerHeight: STANDALONE ? Math.max(460, window.innerHeight - 86) : 460
       };
       this.setAttribute('data-theme', this.state.theme);
     }
@@ -74,6 +80,76 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       this.render();
       this.refreshHistory(false);
       this.hookFetch();
+      this.hookKeyboard();
+    }
+
+    disconnectedCallback() {
+      if (this._onKeyDown) {
+        window.removeEventListener('keydown', this._onKeyDown);
+      }
+    }
+
+    hookKeyboard() {
+      this._onKeyDown = (e) => {
+        const activeEl = (this.shadowRoot && this.shadowRoot.activeElement) || document.activeElement;
+        const tag = activeEl && activeEl.tagName ? activeEl.tagName.toLowerCase() : '';
+        const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (activeEl && activeEl.isContentEditable);
+
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          this.state.collapsed = false;
+          this.state.open = !this.state.open;
+          this.render();
+          return;
+        }
+
+        if (e.key === 'Escape' && this.state.open) {
+          e.preventDefault();
+          this.state.open = false;
+          this.render();
+          return;
+        }
+
+        if (!this.state.open || isTyping) return;
+
+        const tabs = this.getTabs(this.state.profile);
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const idx = tabs.findIndex(t => t.id === this.state.activeTab);
+          const dir = e.key === 'ArrowRight' ? 1 : -1;
+          const next = tabs[(idx + dir + tabs.length) % tabs.length];
+          if (next) {
+            this.state.activeTab = next.id;
+            this.render();
+          }
+          return;
+        }
+
+        if (e.key >= '1' && e.key <= '9') {
+          const tab = tabs[Number(e.key) - 1];
+          if (tab) {
+            e.preventDefault();
+            this.state.activeTab = tab.id;
+            this.render();
+          }
+          return;
+        }
+
+        if (e.key === '/') {
+          const searchInput = this.shadowRoot.querySelector('input.adb-input');
+          if (searchInput) {
+            e.preventDefault();
+            searchInput.focus();
+          }
+          return;
+        }
+
+        if (e.key.toLowerCase() === 't') {
+          e.preventDefault();
+          this.toggleTheme();
+        }
+      };
+      window.addEventListener('keydown', this._onKeyDown);
     }
 
     async refreshHistory(loadLatest = false) {
@@ -408,10 +484,7 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
       }
     }
 
-    render() {
-      const p = this.state.profile;
-      const tone = this.statusTone(p.statusCode);
-      const authLabel = p.auth.available ? (p.auth.authenticated ? (p.auth.user?.email || p.auth.user?.id || 'Auth') : 'Guest') : 'No Auth';
+    getTabs(p) {
       const valCount = (p.validation && p.validation.count) || 0;
       const tabs = [
         { id: 'overview', label: 'Overview' },
@@ -425,6 +498,15 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
         { id: 'events', label: 'Events (' + p.events.length + ')' },
       ];
       if (p.exception) tabs.unshift({ id: 'exception', label: 'Exception!' });
+      return tabs;
+    }
+
+    render() {
+      const p = this.state.profile;
+      const tone = this.statusTone(p.statusCode);
+      const authLabel = p.auth.available ? (p.auth.authenticated ? (p.auth.user?.email || p.auth.user?.id || 'Auth') : 'Guest') : 'No Auth';
+      const valCount = (p.validation && p.validation.count) || 0;
+      const tabs = this.getTabs(p);
 
       const svg = (path) => '<span class="adb-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + path + '</svg></span>';
       const adonisIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="m13.333 1.333-.596 1.193-2.404 4.807L8 2.667l-8 16h4.667l-2 4H24zm0 2.982 8.51 17.018H4.823l1.334-2.666H16l-4.922-9.843z"/></svg>';
@@ -462,14 +544,14 @@ export function renderDebugbarHtml(profile: RequestProfile, routePrefix: string)
                 <button class="adb-btn" data-theme-toggle title="Toggle Light/Dark Theme">\${themeIcon}</button>
                 <button class="adb-btn" data-refresh title="Refresh requests">\${icons.refresh}<span>Refresh</span></button>
                 <button class="adb-btn" data-clear title="Clear history">\${icons.trash}<span>Clear</span></button>
-                <button class="adb-btn" data-close title="Close">\${icons.close}</button>
+                <button class="adb-btn" data-close title="Close (Esc)">\${icons.close}</button>
               </div>
             </div>
             <div class="adb-body">\${this.renderTabBody(p)}</div>
           </div>
         \` : ''}
         <div class="adb-pill-wrap \${this.state.collapsed ? 'collapsed' : ''}">
-          <button class="adb-logo-btn" data-toggle-open title="Toggle AdonisJS Debugbar">
+          <button class="adb-logo-btn" data-toggle-open title="Toggle AdonisJS Debugbar (Ctrl/Cmd+Shift+D)">
             \${adonisIcon}
             \${this.state.collapsed ? '' : '<span>AdonisJS</span>'}
           </button>

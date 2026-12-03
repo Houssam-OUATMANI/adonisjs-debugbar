@@ -29,12 +29,21 @@ export function collectSession(ctx: HttpContext, config: DebugbarConfig): Sessio
   const rawValues = safeCall(() => session.all?.()) ?? {}
   const rawFlash = safeCall(() => session.flashMessages?.all?.()) ?? {}
 
+  const maskedFlash = maskSensitiveData(rawFlash, config.maskKeys) as Record<string, unknown>
+  // Preserve human-readable validation error messages (e.g. for `password` fields)
+  if (rawFlash && typeof rawFlash === 'object') {
+    const rf = rawFlash as Record<string, unknown>
+    if (rf.inputErrorsBag !== undefined) maskedFlash.inputErrorsBag = rf.inputErrorsBag
+    if (rf.errorsBag !== undefined) maskedFlash.errorsBag = rf.errorsBag
+    if (rf.errors !== undefined) maskedFlash.errors = rf.errors
+  }
+
   return {
     available: true,
     id: session.sessionId ? String(session.sessionId) : undefined,
     driver: session.driverName ? String(session.driverName) : undefined,
     values: maskSensitiveData(rawValues, config.maskKeys) as Record<string, unknown>,
-    flashMessages: maskSensitiveData(rawFlash, config.maskKeys) as Record<string, unknown>,
+    flashMessages: maskedFlash,
     cookies: maskedCookies,
   }
 }

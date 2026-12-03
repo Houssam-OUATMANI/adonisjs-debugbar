@@ -117,7 +117,11 @@ describe('Debugbar Engine & Collectors', () => {
         flashMessages: {
           all: () => ({
             success: 'Saved!',
-            inputErrorsBag: { email: ['The email field must be a valid email address'] },
+            password: 'raw-password-value',
+            inputErrorsBag: {
+              email: ['The email field must be a valid email address'],
+              password: ['The password field must have at least 8 characters'],
+            },
           }),
         },
       },
@@ -176,9 +180,15 @@ describe('Debugbar Engine & Collectors', () => {
     assert.equal(profile.logs[0].context?.api_key, '********')
     assert.equal(profile.events.length, 1)
     assert.equal(profile.routes[0].isCurrent, true)
-    assert.equal(profile.validation.count, 1)
+    assert.equal(profile.validation.count, 2)
     assert.equal(profile.validation.source, 'flash')
     assert.equal(profile.validation.errors[0].field, 'email')
+    assert.equal(profile.validation.errors[1].field, 'password')
+    assert.equal(
+      profile.validation.errors[1].message,
+      'The password field must have at least 8 characters'
+    )
+    assert.equal(profile.session.flashMessages.password, '********')
     assert.ok(profile.timeline.length >= 3)
   })
 })
@@ -216,6 +226,8 @@ describe('UI Renderer & Middleware', () => {
     assert.ok(snippet.includes('data-theme-toggle'))
     assert.ok(snippet.includes('AdonisJS'))
     assert.ok(snippet.includes('m13.333 1.333'))
+    assert.ok(snippet.includes("e.key === 'Escape'"))
+    assert.ok(snippet.includes('hookKeyboard'))
     assert.ok(!/[⏱🗄👤📋💾▾]/.test(snippet))
 
     const html = '<!doctype html><html><body><h1>Hello</h1></body></html>'
