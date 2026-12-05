@@ -43,7 +43,7 @@ export default defineConfig({
   storage: 'memory',
 
   /**
-   * File path for JSONL storage when `storage` is 'file'.
+   * File path for JSONL storage when storage is 'file'.
    */
   storagePath: 'tmp/debugbar/requests.jsonl',
 })

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -587,5 +587,17 @@ describe('UI Renderer & Middleware', () => {
     assert.equal(getProfile.redirectedFrom?.path, '/login')
     assert.equal(getProfile.redirectedFrom?.statusCode, 302)
     assert.deepEqual(streamed, ['POST:/login:302', 'GET:/dashboard:200'])
+  })
+
+  it('compiles debugbar.stub cleanly with Tempura (no unescaped backticks)', async () => {
+    const { compile } = await import('tempura')
+    const stub = readFileSync(join(process.cwd(), 'stubs', 'config', 'debugbar.stub'), 'utf8')
+    const fn = compile(stub, {
+      async: true,
+      blocks: {
+        exports: () => '',
+      },
+    })
+    assert.equal(typeof fn, 'function')
   })
 })

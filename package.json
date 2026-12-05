@@ -1,6 +1,6 @@
 {
   "name": "@browdacode/adonisjs-debugbar",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A Nuxt-inspired, AdonisJS-themed debug bar & profiler for AdonisJS 7 with SQL, Edge, Auth, Session, Validation, Cache, Routes, Logs, Timeline, and SSE Live Stream",
   "author": "Houssam OUATMANI",
   "license": "MIT",
