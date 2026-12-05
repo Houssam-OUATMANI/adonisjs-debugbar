@@ -131,9 +131,17 @@ export function renderDebugbarHtml(
 
     hookKeyboard() {
       this._onKeyDown = (e) => {
-        const activeEl = (this.shadowRoot && this.shadowRoot.activeElement) || document.activeElement;
+        const pathTarget = typeof e.composedPath === 'function' ? e.composedPath()[0] : null;
+        const activeEl =
+          (this.shadowRoot && this.shadowRoot.activeElement) ||
+          pathTarget ||
+          document.activeElement;
         const tag = activeEl && activeEl.tagName ? activeEl.tagName.toLowerCase() : '';
-        const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (activeEl && activeEl.isContentEditable);
+        const isTyping =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(activeEl && activeEl.isContentEditable);
 
         if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
           e.preventDefault();
@@ -371,13 +379,51 @@ export function renderDebugbarHtml(
       this.render();
     }
 
-    renderSql(p) {
+    renderSqlResults(p) {
       const queries = p.sql.queries.filter(q => {
         if (this.state.sqlFilter === 'slow' && !q.isSlow) return false;
         if (this.state.sqlFilter === 'dup' && !q.isDuplicate) return false;
         if (this.state.sqlSearch && !q.sql.toLowerCase().includes(this.state.sqlSearch.toLowerCase())) return false;
         return true;
       });
+      return queries.length ? queries.map((q, idx) => {
+        const isSelect = /^\\s*select\\b/i.test(q.sql);
+        const hasBindings = Array.isArray(q.bindings) && q.bindings.length > 0;
+        const interpolated = hasBindings ? this.interpolateSql(q.sql, q.bindings) : q.sql;
+        const explainState = this.state.sqlExplains[q.id];
+        return \`
+        <div class="adb-sql-card \${q.isSlow ? 'slow' : ''} \${q.isDuplicate ? 'dup' : ''}">
+          <div class="adb-sql-meta">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="adb-badge adb-badge-indigo">#\${idx + 1}</span>
+              <span class="adb-badge adb-badge-cyan">\${this.esc(q.connection)}</span>
+              \${q.model ? '<span class="adb-badge adb-badge-muted">' + this.esc(q.model) + '</span>' : ''}
+              \${q.isSlow ? '<span class="adb-badge adb-badge-amber">SLOW</span>' : ''}
+              \${q.isDuplicate ? '<span class="adb-badge adb-badge-red">DUP ×' + (q.duplicateCount || 2) + '</span>' : ''}
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span style="color:var(--adb-text-muted)">\${q.durationMs} ms</span>
+              <button class="adb-btn" data-copy-sql="\${this.esc(q.sql)}">Copy SQL</button>
+              \${hasBindings ? '<button class="adb-btn" data-copy-sql="' + this.esc(interpolated) + '">Copy w/ Bindings</button>' : ''}
+              \${isSelect ? '<button class="adb-btn" data-explain-id="' + this.esc(q.id) + '">Explain</button>' : ''}
+            </div>
+          </div>
+          <div class="adb-sql-code">\${this.highlightSql(q.sql)}</div>
+          \${q.caller ? '<div style="margin-top:5px;font-size:11px;color:var(--adb-text-dim)">Caller: <code>' + this.esc(q.caller) + '</code></div>' : ''}
+          \${hasBindings ? '<div style="margin-top:6px;font-size:11px;color:var(--adb-text-muted)">Bindings: <code>' + this.esc(JSON.stringify(q.bindings)) + '</code></div>' : ''}
+          \${explainState ? (
+            explainState.loading
+              ? '<div style="margin-top:8px;font-size:11px;color:var(--adb-text-muted)">Running EXPLAIN...</div>'
+              : explainState.error
+                ? '<div style="margin-top:8px;font-size:11px;color:var(--adb-red)">EXPLAIN Error: ' + this.esc(explainState.error) + '</div>'
+                : '<div style="margin-top:8px"><div style="font-size:10.5px;color:var(--adb-indigo-light);margin-bottom:4px">EXPLAIN PLAN</div><pre class="adb-pre">' + this.esc(JSON.stringify(explainState.plan, null, 2)) + '</pre></div>'
+          ) : ''}
+        </div>
+      \`;
+      }).join('') : '<div class="adb-empty">No SQL queries captured for this request.</div>';
+    }
+
+    renderSql(p) {
       return \`
         <div class="adb-toolbar">
           <button class="adb-btn" data-sql-filter="all">All (\${p.sql.queries.length})</button>
@@ -385,41 +431,7 @@ export function renderDebugbarHtml(
           <button class="adb-btn" data-sql-filter="dup">Duplicates / N+1 (\${p.sql.duplicateCount})</button>
           <input class="adb-input" data-sql-search placeholder="Filter SQL..." value="\${this.esc(this.state.sqlSearch)}" style="min-width:220px" />
         </div>
-        \${queries.length ? queries.map((q, idx) => {
-          const isSelect = /^\\s*select\\b/i.test(q.sql);
-          const hasBindings = Array.isArray(q.bindings) && q.bindings.length > 0;
-          const interpolated = hasBindings ? this.interpolateSql(q.sql, q.bindings) : q.sql;
-          const explainState = this.state.sqlExplains[q.id];
-          return \`
-          <div class="adb-sql-card \${q.isSlow ? 'slow' : ''} \${q.isDuplicate ? 'dup' : ''}">
-            <div class="adb-sql-meta">
-              <div style="display:flex;align-items:center;gap:6px">
-                <span class="adb-badge adb-badge-indigo">#\${idx + 1}</span>
-                <span class="adb-badge adb-badge-cyan">\${this.esc(q.connection)}</span>
-                \${q.model ? '<span class="adb-badge adb-badge-muted">' + this.esc(q.model) + '</span>' : ''}
-                \${q.isSlow ? '<span class="adb-badge adb-badge-amber">SLOW</span>' : ''}
-                \${q.isDuplicate ? '<span class="adb-badge adb-badge-red">DUP ×' + (q.duplicateCount || 2) + '</span>' : ''}
-              </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                <span style="color:var(--adb-text-muted)">\${q.durationMs} ms</span>
-                <button class="adb-btn" data-copy-sql="\${this.esc(q.sql)}">Copy SQL</button>
-                \${hasBindings ? '<button class="adb-btn" data-copy-sql="' + this.esc(interpolated) + '">Copy w/ Bindings</button>' : ''}
-                \${isSelect ? '<button class="adb-btn" data-explain-id="' + this.esc(q.id) + '">Explain</button>' : ''}
-              </div>
-            </div>
-            <div class="adb-sql-code">\${this.highlightSql(q.sql)}</div>
-            \${q.caller ? '<div style="margin-top:5px;font-size:11px;color:var(--adb-text-dim)">Caller: <code>' + this.esc(q.caller) + '</code></div>' : ''}
-            \${hasBindings ? '<div style="margin-top:6px;font-size:11px;color:var(--adb-text-muted)">Bindings: <code>' + this.esc(JSON.stringify(q.bindings)) + '</code></div>' : ''}
-            \${explainState ? (
-              explainState.loading
-                ? '<div style="margin-top:8px;font-size:11px;color:var(--adb-text-muted)">Running EXPLAIN...</div>'
-                : explainState.error
-                  ? '<div style="margin-top:8px;font-size:11px;color:var(--adb-red)">EXPLAIN Error: ' + this.esc(explainState.error) + '</div>'
-                  : '<div style="margin-top:8px"><div style="font-size:10.5px;color:var(--adb-indigo-light);margin-bottom:4px">EXPLAIN PLAN</div><pre class="adb-pre">' + this.esc(JSON.stringify(explainState.plan, null, 2)) + '</pre></div>'
-            ) : ''}
-          </div>
-        \`;
-        }).join('') : '<div class="adb-empty">No SQL queries captured for this request.</div>'}
+        <div data-sql-results>\${this.renderSqlResults(p)}</div>
       \`;
     }
 
@@ -475,12 +487,19 @@ export function renderDebugbarHtml(
       \`;
     }
 
-    renderLogs(p) {
+    renderLogResults(p) {
       const logs = p.logs.filter(l => {
         if (this.state.logLevel !== 'all' && l.level !== this.state.logLevel) return false;
         if (this.state.logSearch && !l.message.toLowerCase().includes(this.state.logSearch.toLowerCase())) return false;
         return true;
       });
+      return logs.length ? '<div class="adb-section"><table class="adb-table"><thead><tr><th>Level</th><th>Message</th><th>Context</th></tr></thead><tbody>' + logs.map(l => {
+        const badge = l.level === 'error' || l.level === 'fatal' ? 'red' : l.level === 'warn' ? 'amber' : l.level === 'info' ? 'cyan' : 'muted';
+        return '<tr><td><span class="adb-badge adb-badge-' + badge + '">' + this.esc(l.level.toUpperCase()) + '</span></td><td>' + this.esc(l.message) + '</td><td>' + (l.context ? '<pre class="adb-pre">' + this.esc(JSON.stringify(l.context, null, 2)) + '</pre>' : '-') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="adb-empty">No logs recorded for this request.</div>';
+    }
+
+    renderLogs(p) {
       return \`
         <div class="adb-toolbar">
           <select class="adb-select" data-log-level>
@@ -492,29 +511,30 @@ export function renderDebugbarHtml(
           </select>
           <input class="adb-input" data-log-search placeholder="Filter logs..." value="\${this.esc(this.state.logSearch)}" style="min-width:220px" />
         </div>
-        \${logs.length ? '<div class="adb-section"><table class="adb-table"><thead><tr><th>Level</th><th>Message</th><th>Context</th></tr></thead><tbody>' + logs.map(l => {
-          const badge = l.level === 'error' || l.level === 'fatal' ? 'red' : l.level === 'warn' ? 'amber' : l.level === 'info' ? 'cyan' : 'muted';
-          return '<tr><td><span class="adb-badge adb-badge-' + badge + '">' + this.esc(l.level.toUpperCase()) + '</span></td><td>' + this.esc(l.message) + '</td><td>' + (l.context ? '<pre class="adb-pre">' + this.esc(JSON.stringify(l.context, null, 2)) + '</pre>' : '-') + '</td></tr>';
-        }).join('') + '</tbody></table></div>' : '<div class="adb-empty">No logs recorded for this request.</div>'}
+        <div data-log-results>\${this.renderLogResults(p)}</div>
       \`;
     }
 
-    renderRoutes(p) {
+    renderRouteResults(p) {
       const q = this.state.routeSearch.toLowerCase();
       const routes = p.routes.filter(r => !q || r.pattern.toLowerCase().includes(q) || (r.name || '').toLowerCase().includes(q) || r.handler.toLowerCase().includes(q));
+      return routes.length ? '<div class="adb-section"><table class="adb-table"><thead><tr><th>Methods</th><th>Pattern</th><th>Name</th><th>Handler</th></tr></thead><tbody>' + routes.map(r => \`
+        <tr class="\${r.isCurrent ? 'adb-row-highlight' : ''}">
+          <td>\${r.methods.map(m => '<span class="adb-badge adb-badge-indigo" style="margin-right:3px">' + this.esc(m) + '</span>').join('')}</td>
+          <td>\${this.esc(r.pattern)} \${r.isCurrent ? '<span class="adb-badge adb-badge-green">CURRENT</span>' : ''}</td>
+          <td>\${this.esc(r.name || '-')}</td>
+          <td style="color:var(--adb-text-muted)">\${this.esc(r.handler)}</td>
+        </tr>
+      \`).join('') + '</tbody></table></div>' : '<div class="adb-empty">No matching routes.</div>';
+    }
+
+    renderRoutes(p) {
       return \`
         <div class="adb-toolbar">
           <input class="adb-input" data-route-search placeholder="Search routes (pattern, name, handler)..." value="\${this.esc(this.state.routeSearch)}" style="min-width:280px" />
-          <span style="color:var(--adb-text-muted)">\${routes.length} routes</span>
+          <span style="color:var(--adb-text-muted)">\${p.routes.length} routes</span>
         </div>
-        \${routes.length ? '<div class="adb-section"><table class="adb-table"><thead><tr><th>Methods</th><th>Pattern</th><th>Name</th><th>Handler</th></tr></thead><tbody>' + routes.map(r => \`
-          <tr class="\${r.isCurrent ? 'adb-row-highlight' : ''}">
-            <td>\${r.methods.map(m => '<span class="adb-badge adb-badge-indigo" style="margin-right:3px">' + this.esc(m) + '</span>').join('')}</td>
-            <td>\${this.esc(r.pattern)} \${r.isCurrent ? '<span class="adb-badge adb-badge-green">CURRENT</span>' : ''}</td>
-            <td>\${this.esc(r.name || '-')}</td>
-            <td style="color:var(--adb-text-muted)">\${this.esc(r.handler)}</td>
-          </tr>
-        \`).join('') + '</tbody></table></div>' : '<div class="adb-empty">No matching routes.</div>'}
+        <div data-route-results>\${this.renderRouteResults(p)}</div>
       \`;
     }
 
@@ -890,22 +910,13 @@ export function renderDebugbarHtml(
       });
       root.querySelector('[data-sql-search]')?.addEventListener('input', (e) => {
         this.state.sqlSearch = e.target.value;
-        this.render();
+        const container = root.querySelector('[data-sql-results]');
+        if (container) {
+          container.innerHTML = this.renderSqlResults(this.state.profile);
+          this.bindSqlResultActions(container);
+        }
       });
-      root.querySelectorAll('[data-copy-sql]').forEach(el => {
-        el.addEventListener('click', () => {
-          navigator.clipboard?.writeText(el.getAttribute('data-copy-sql') || '');
-          const prev = el.textContent;
-          el.textContent = 'Copied!';
-          setTimeout(() => { el.textContent = prev; }, 900);
-        });
-      });
-      root.querySelectorAll('[data-explain-id]').forEach(el => {
-        el.addEventListener('click', () => {
-          const qid = el.getAttribute('data-explain-id');
-          if (qid) this.explainQuery(this.state.profile.id, qid);
-        });
-      });
+      this.bindSqlResultActions(root);
       root.querySelectorAll('[data-load-profile]').forEach(el => {
         el.addEventListener('click', () => {
           const id = el.getAttribute('data-load-profile');
@@ -918,11 +929,13 @@ export function renderDebugbarHtml(
       });
       root.querySelector('[data-log-search]')?.addEventListener('input', (e) => {
         this.state.logSearch = e.target.value;
-        this.render();
+        const container = root.querySelector('[data-log-results]');
+        if (container) container.innerHTML = this.renderLogResults(this.state.profile);
       });
       root.querySelector('[data-route-search]')?.addEventListener('input', (e) => {
         this.state.routeSearch = e.target.value;
-        this.render();
+        const container = root.querySelector('[data-route-results]');
+        if (container) container.innerHTML = this.renderRouteResults(this.state.profile);
       });
 
       const resizer = root.querySelector('[data-resizer]');
@@ -945,6 +958,23 @@ export function renderDebugbarHtml(
           window.addEventListener('mouseup', onUp);
         });
       }
+    }
+
+    bindSqlResultActions(scope) {
+      scope.querySelectorAll('[data-copy-sql]').forEach(el => {
+        el.addEventListener('click', () => {
+          navigator.clipboard?.writeText(el.getAttribute('data-copy-sql') || '');
+          const prev = el.textContent;
+          el.textContent = 'Copied!';
+          setTimeout(() => { el.textContent = prev; }, 900);
+        });
+      });
+      scope.querySelectorAll('[data-explain-id]').forEach(el => {
+        el.addEventListener('click', () => {
+          const qid = el.getAttribute('data-explain-id');
+          if (qid) this.explainQuery(this.state.profile.id, qid);
+        });
+      });
     }
   }
 
