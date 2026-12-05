@@ -78,9 +78,13 @@ export class Debugbar {
   }
 
   /**
-   * Hooks into AdonisJS emitter for `db:query`, `mail:sending`, and `mail:sent` events.
+   * Hooks into AdonisJS emitter for `db:query`, `mail:sending`, `mail:sent`,
+   * and all application events (including class-based `Event.dispatch()`).
    */
-  hookEmitter(emitter: { on: (event: string, listener: (payload: any) => void) => void }): void {
+  hookEmitter(emitter: {
+    on: (event: any, listener: (payload: any) => void) => void
+    onAny?: (listener: (event: any, payload: any) => void) => void
+  }): void {
     if (this.emitterHooked || !this.config.enabled) {
       return
     }
@@ -99,6 +103,28 @@ export class Debugbar {
     emitter.on('mail:sent', (payload: any) => {
       this.recordMail(payload, 'sent')
     })
+
+    if (this.config.captureEvents && typeof emitter.onAny === 'function') {
+      emitter.onAny((event: any, payload: any) => {
+        const name =
+          typeof event === 'function'
+            ? event.name || 'AnonymousEvent'
+            : typeof event === 'symbol'
+              ? event.toString()
+              : String(event)
+
+        if (
+          name === 'db:query' ||
+          name === 'http:request_completed' ||
+          name === 'mail:sending' ||
+          name === 'mail:sent'
+        ) {
+          return
+        }
+
+        this.recordEvent(name, payload)
+      })
+    }
   }
 
   /**

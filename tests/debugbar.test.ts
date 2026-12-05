@@ -322,11 +322,10 @@ describe('UI Renderer & Middleware', () => {
 
     const saved = debugbar.getProfile(headers['X-Debugbar-Id'])!
     const mainView = saved.views.find((v) => v.kind === 'view')!
-    assert.equal(mainView.template, 'pages/dashboard')
-    assert.equal(mainView.engine, 'edge')
-    assert.equal(mainView.data?.appName, 'AdonisJS 7')
-    assert.equal(mainView.data?.user, 'arox')
-    assert.equal(mainView.data?.token, '********')
+      assert.equal(mainView.template, 'pages/dashboard')
+      assert.equal(mainView.engine, 'edge')
+      assert.equal(mainView.data?.user, 'arox')
+      assert.equal(mainView.data?.token, '********')
     assert.equal(saved.views.find((v) => v.kind === 'layout')?.template, 'layouts/auth')
     assert.equal(saved.views.filter((v) => v.kind === 'component').length, 3)
     assert.equal(saved.views.find((v) => v.kind === 'partial')?.template, 'partials/navbar')
@@ -354,18 +353,30 @@ describe('UI Renderer & Middleware', () => {
       )
 
       const edge = Edge.create()
+      edge.global('nl2br', () => {})
       edge.mount(dir)
 
       const debugbar = new Debugbar({ enabled: true })
       hookEdgeInstance(edge, debugbar)
 
+      class FooEvent {
+        constructor(public userId: number) {}
+      }
+      const listeners: Array<(event: any, payload: any) => void> = []
+      debugbar.hookEmitter({
+        on: () => {},
+        onAny: (cb) => {
+          listeners.push(cb)
+        },
+      })
+
       const renderer = edge.createRenderer()
-      renderer.share({ appName: 'AdonisJS 7' })
       hookEdgeView(renderer, debugbar)
 
       const active = debugbar.createRequestContext()
       let html = ''
       const profile = await debugbar.tracker.run(active, async () => {
+        for (const cb of listeners) cb(FooEvent, new FooEvent(42))
         html = await renderer.render('pages/login', { title: 'Welcome', password: 'secret' })
         return debugbar.finalizeRequest(
           {
@@ -392,10 +403,14 @@ describe('UI Renderer & Middleware', () => {
       assert.ok(html.includes('<form><button>Sign in</button></form>'))
       const mainView = profile.views.find((v) => v.kind === 'view')!
       assert.equal(mainView.template, 'pages/login')
-      assert.equal(mainView.data?.appName, 'AdonisJS 7')
+      assert.equal(mainView.data?.nl2br, undefined)
       assert.equal(mainView.data?.title, 'Welcome')
       assert.equal(mainView.data?.password, '********')
       assert.ok(mainView.resolvedPath?.endsWith('login.edge'))
+
+      assert.equal(profile.events.length, 1)
+      assert.equal(profile.events[0].name, 'FooEvent')
+      assert.deepEqual(profile.events[0].payload, { userId: 42 })
 
       const layout = profile.views.find((v) => v.kind === 'layout')
       assert.equal(layout?.template, 'components/layouts/auth')

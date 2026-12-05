@@ -1,7 +1,13 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import type { Debugbar } from '../debugbar.js'
-import { hookEdgeInstance, hookEdgeView, hookInertia, hookLogger } from '../hooks/runtime_hooks.js'
+import {
+  hookEdgeInstance,
+  hookEdgeView,
+  hookInertia,
+  hookLogger,
+  resolveHostEdge,
+} from '../hooks/runtime_hooks.js'
 import { injectDebugbarIntoHtml, renderDebugbarHtml } from '../ui/render_script.js'
 
 /**
@@ -28,12 +34,8 @@ export default class DebugbarMiddleware {
 
     hookLogger((ctx as any).logger, debugbar)
     if ((ctx as any).view) {
-      try {
-        const edgeMod = await import('edge.js')
-        if (edgeMod?.default) hookEdgeInstance(edgeMod.default, debugbar)
-      } catch {
-        // Ignore if edge.js is not installed
-      }
+      const hostEdge = await resolveHostEdge()
+      if (hostEdge) hookEdgeInstance(hostEdge, debugbar)
       hookEdgeView((ctx as any).view, debugbar)
     }
     hookInertia((ctx as any).inertia, debugbar)

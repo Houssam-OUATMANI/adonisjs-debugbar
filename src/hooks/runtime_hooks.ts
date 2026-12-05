@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Debugbar } from '../debugbar.js'
 import type { LogLevel, ViewKind } from '../types.js'
 
@@ -143,6 +146,25 @@ function hookEdgeLoader(loader: any, debugbar: Debugbar): void {
 }
 
 /**
+ * Resolves the host AdonisJS application's `edge.js` singleton (from process.cwd())
+ * so we never hook a duplicate copy of edge.js.
+ */
+export async function resolveHostEdge(): Promise<any | undefined> {
+  const candidates = [join(process.cwd(), 'package.json'), import.meta.url]
+  for (const base of candidates) {
+    try {
+      const req = createRequire(base)
+      const resolved = req.resolve('edge.js')
+      const mod = await import(pathToFileURL(resolved).href)
+      if (mod?.default) return mod.default
+    } catch {
+      // Try next candidate
+    }
+  }
+  return undefined
+}
+
+/**
  * Hooks the global Edge instance (`import edge from 'edge.js'`) so all layouts,
  * components, and partials are captured even when EdgeRenderer uses private fields.
  */
@@ -163,9 +185,19 @@ export function hookEdgeInstance(edgeInstance: any, debugbar: Debugbar): void {
   }
 }
 
+function sanitizeViewState(state?: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!state || typeof state !== 'object') return undefined
+  const clean: Record<string, unknown> = {}
+  for (const [key, val] of Object.entries(state)) {
+    if (typeof val === 'function') continue
+    clean[key] = val
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined
+}
+
 /**
  * Wraps `ctx.view` (EdgeRenderer) to capture rendered template names,
- * shared state (`getState()`), and render duration.
+ * explicit template state, and render duration (without Edge global helpers noise).
  */
 export function hookEdgeView(view: any, debugbar: Debugbar): void {
   if (!view || typeof view !== 'object') {
@@ -182,18 +214,6 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
   }
   view[VIEW_HOOKED] = true
 
-  const collectState = (state?: Record<string, unknown>) => {
-    const shared =
-      typeof view.getState === 'function'
-        ? view.getState()
-        : view.locals && typeof view.locals === 'object'
-          ? view.locals
-          : undefined
-    return shared && typeof shared === 'object'
-      ? { ...shared, ...(state ?? {}) }
-      : state
-  }
-
   if (typeof view.render === 'function') {
     const originalRender = view.render
     view.render = async function patchedRender(template: string, state?: Record<string, unknown>) {
@@ -202,7 +222,7 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
         return await originalRender.apply(this, arguments)
       } finally {
         const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        debugbar.recordView(String(template), collectState(state), durationMs, 'edge', 'view')
+        debugbar.recordView(String(template), sanitizeViewState(state), durationMs, 'edge', 'view')
       }
     }
   }
@@ -215,7 +235,7 @@ export function hookEdgeView(view: any, debugbar: Debugbar): void {
         return originalRenderSync.apply(this, arguments)
       } finally {
         const durationMs = Math.round((Number(process.hrtime.bigint() - start) / 1_000_000) * 100) / 100
-        debugbar.recordView(String(template), collectState(state), durationMs, 'edge', 'view')
+        debugbar.recordView(String(template), sanitizeViewState(state), durationMs, 'edge', 'view')
       }
     }
   }
