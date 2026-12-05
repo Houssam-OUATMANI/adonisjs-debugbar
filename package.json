@@ -36,6 +36,7 @@
     "build",
     "stubs",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
