@@ -7,12 +7,12 @@ export async function configure(command: Configure): Promise<void> {
   await codemods.makeUsingStub(stubsRoot, 'config/debugbar.stub', {})
 
   await codemods.updateRcFile((rcFile: { addProvider: (path: string) => void }) => {
-    rcFile.addProvider('adonis-debugbar/debugbar_provider')
+    rcFile.addProvider('@browdacode/adonisjs-debugbar/debugbar_provider')
   })
 
   await codemods.registerMiddleware('router', [
     {
-      path: 'adonis-debugbar/debugbar_middleware',
+      path: '@browdacode/adonisjs-debugbar/debugbar_middleware',
     },
   ])
 }

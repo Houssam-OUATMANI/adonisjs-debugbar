@@ -4,7 +4,7 @@
   })
 }}}
 import app from '@adonisjs/core/services/app'
-import { defineConfig } from 'adonis-debugbar'
+import { defineConfig } from '@browdacode/adonisjs-debugbar'
 
 export default defineConfig({
   /**

@@ -282,6 +282,7 @@ export function extractAppCaller(): string | undefined {
       line.includes('node:internal') ||
       line.includes('node_modules') ||
       line.includes('adonis-debugbar') ||
+      line.includes('adonisjs-debugbar') ||
       line.includes('src/debugbar.') ||
       line.includes('build/src/debugbar.')
     ) {

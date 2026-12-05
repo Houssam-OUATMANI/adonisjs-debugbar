@@ -1,7 +1,12 @@
 {
-  "name": "adonis-debugbar",
+  "name": "@browdacode/adonisjs-debugbar",
   "version": "1.0.0",
-  "description": "A Nuxt-inspired, AdonisJS-themed debug bar & profiler for AdonisJS 7 with SQL, Auth, Session, Routes, Logs, Timeline, and Request inspection",
+  "description": "A Nuxt-inspired, AdonisJS-themed debug bar & profiler for AdonisJS 7 with SQL, Edge, Auth, Session, Validation, Cache, Routes, Logs, Timeline, and SSE Live Stream",
+  "author": "Houssam OUATMANI",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "build/index.js",
   "types": "build/index.d.ts",
@@ -30,7 +35,8 @@
   "files": [
     "build",
     "stubs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc && node scripts/copy_stubs.mjs",
