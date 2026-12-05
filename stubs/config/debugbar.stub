@@ -36,4 +36,14 @@ export default defineConfig({
    * Automatically inject the debugbar UI into HTML responses.
    */
   injectHtml: true,
+
+  /**
+   * Storage driver: 'memory' or 'file' (persists across dev server restarts).
+   */
+  storage: 'memory',
+
+  /**
+   * File path for JSONL storage when `storage` is 'file'.
+   */
+  storagePath: 'tmp/debugbar/requests.jsonl',
 })

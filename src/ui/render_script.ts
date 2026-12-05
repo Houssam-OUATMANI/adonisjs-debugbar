@@ -605,6 +605,69 @@ export function renderDebugbarHtml(
       \`).join('');
     }
 
+    renderCacheDrive(p) {
+      const cache = p.cache || [];
+      const drive = p.drive || [];
+      if (!cache.length && !drive.length) {
+        return '<div class="adb-empty">No Cache, Redis, or Drive operations recorded for this request.</div>';
+      }
+      const hits = cache.filter(c => c.operation === 'hit').length;
+      const misses = cache.filter(c => c.operation === 'miss').length;
+      const hitRatio = (hits + misses) > 0 ? Math.round((hits / (hits + misses)) * 100) + '%' : '-';
+      const opBadge = (op) => {
+        if (op === 'hit' || op === 'get') return 'green';
+        if (op === 'miss') return 'amber';
+        if (op === 'delete' || op === 'clear') return 'red';
+        return 'cyan';
+      };
+      return \`
+        <div class="adb-grid">
+          <div class="adb-card"><div class="adb-card-label">Cache Hits</div><div class="adb-card-value">\${hits}</div></div>
+          <div class="adb-card"><div class="adb-card-label">Cache Misses</div><div class="adb-card-value">\${misses}</div></div>
+          <div class="adb-card"><div class="adb-card-label">Hit Ratio</div><div class="adb-card-value">\${hitRatio}</div></div>
+          <div class="adb-card"><div class="adb-card-label">Drive Ops</div><div class="adb-card-value">\${drive.length}</div></div>
+        </div>
+        \${cache.length ? \`
+          <div class="adb-section">
+            <div class="adb-section-title">Cache &amp; Redis Operations (\${cache.length})</div>
+            <table class="adb-table">
+              <thead><tr><th>Driver</th><th>Op</th><th>Key / Command</th><th>Store</th><th>Duration</th></tr></thead>
+              <tbody>
+                \${cache.map(c => \`
+                  <tr>
+                    <td><span class="adb-badge adb-badge-indigo">\${this.esc(c.driver.toUpperCase())}</span></td>
+                    <td><span class="adb-badge adb-badge-\${opBadge(c.operation)}">\${this.esc(c.operation.toUpperCase())}</span></td>
+                    <td class="adb-kv-key">\${this.esc(c.key)}</td>
+                    <td>\${this.esc(c.store || '-')}</td>
+                    <td>\${c.durationMs !== undefined ? c.durationMs + ' ms' : '-'}</td>
+                  </tr>
+                \`).join('')}
+              </tbody>
+            </table>
+          </div>
+        \` : ''}
+        \${drive.length ? \`
+          <div class="adb-section">
+            <div class="adb-section-title">Drive Operations (\${drive.length})</div>
+            <table class="adb-table">
+              <thead><tr><th>Disk</th><th>Op</th><th>Key</th><th>Size</th><th>Duration</th></tr></thead>
+              <tbody>
+                \${drive.map(d => \`
+                  <tr>
+                    <td><span class="adb-badge adb-badge-indigo">\${this.esc(d.disk)}</span></td>
+                    <td><span class="adb-badge adb-badge-\${opBadge(d.operation)}">\${this.esc(d.operation.toUpperCase())}</span></td>
+                    <td class="adb-kv-key">\${this.esc(d.key)}</td>
+                    <td>\${d.sizeBytes !== undefined ? this.formatBytes(d.sizeBytes) : '-'}</td>
+                    <td>\${d.durationMs !== undefined ? d.durationMs + ' ms' : '-'}</td>
+                  </tr>
+                \`).join('')}
+              </tbody>
+            </table>
+          </div>
+        \` : ''}
+      \`;
+    }
+
     renderValidation(p) {
       const v = p.validation || { count: 0, source: 'none', errors: [] };
       if (!v.errors.length) {
@@ -651,6 +714,7 @@ export function renderDebugbarHtml(
         case 'logs': return this.renderLogs(p);
         case 'routes': return this.renderRoutes(p);
         case 'events': return this.renderEvents(p);
+        case 'cache': return this.renderCacheDrive(p);
         case 'views': return this.renderViews(p);
         case 'mails': return this.renderMails(p);
         case 'validation': return this.renderValidation(p);
@@ -663,6 +727,7 @@ export function renderDebugbarHtml(
       const valCount = (p.validation && p.validation.count) || 0;
       const viewCount = (p.views && p.views.length) || 0;
       const mailCount = (p.mails && p.mails.length) || 0;
+      const cacheCount = ((p.cache && p.cache.length) || 0) + ((p.drive && p.drive.length) || 0);
       const tabs = [
         { id: 'overview', label: 'Overview' },
         { id: 'sql', label: 'SQL (' + p.sql.queries.length + ')' },
@@ -674,6 +739,7 @@ export function renderDebugbarHtml(
         { id: 'logs', label: 'Logs (' + p.logs.length + ')' },
         { id: 'routes', label: 'Routes (' + p.routes.length + ')' },
         { id: 'events', label: 'Events (' + p.events.length + ')' },
+        { id: 'cache', label: 'Cache (' + cacheCount + ')' },
       ];
       if (mailCount) tabs.push({ id: 'mails', label: 'Mail (' + mailCount + ')' });
       if (p.exception) tabs.unshift({ id: 'exception', label: 'Exception!' });

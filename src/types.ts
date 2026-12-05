@@ -14,7 +14,7 @@ export interface DebugbarConfig {
   routePrefix: string
 
   /**
-   * Maximum number of request profiles kept in memory.
+   * Maximum number of request profiles kept in memory or file storage.
    * @default 50
    */
   maxRequests: number
@@ -64,6 +64,38 @@ export interface DebugbarConfig {
    * @default true
    */
   injectHtml: boolean
+
+  /**
+   * Storage driver: 'memory' (default) or 'file' (JSONL persistence across dev restarts).
+   * @default 'memory'
+   */
+  storage?: 'memory' | 'file'
+
+  /**
+   * File path for JSONL storage when `storage` is 'file'.
+   * @default 'tmp/debugbar/requests.jsonl'
+   */
+  storagePath?: string
+}
+
+export interface CacheEntry {
+  id: string
+  driver: 'cache' | 'redis'
+  operation: 'hit' | 'miss' | 'set' | 'delete' | 'clear' | 'command'
+  key: string
+  durationMs?: number
+  store?: string
+  timestamp: number
+}
+
+export interface DriveEntry {
+  id: string
+  disk: string
+  operation: 'get' | 'put' | 'delete' | 'exists' | 'copy' | 'move' | 'url'
+  key: string
+  sizeBytes?: number
+  durationMs?: number
+  timestamp: number
 }
 
 export interface SqlQueryEntry {
@@ -230,6 +262,8 @@ export interface RequestProfile {
   routes: RouteInfo[]
   views: ViewEntry[]
   mails: MailEntry[]
+  cache: CacheEntry[]
+  drive: DriveEntry[]
   validation: ValidationData
   exception?: ExceptionData
   app: {
@@ -254,6 +288,8 @@ export interface RequestSummary {
   logCount: number
   viewCount: number
   mailCount: number
+  cacheCount: number
+  driveCount: number
   validationErrorCount: number
   hasException: boolean
   routePattern?: string
@@ -265,4 +301,14 @@ export interface ActiveMeasure {
   label: string
   category: TimelineSpan['category']
   startHrTime: bigint
+}
+
+export interface DebugbarStorage {
+  setMaxRequests(max: number): void
+  save(profile: RequestProfile): void
+  get(id: string): RequestProfile | undefined
+  latest(): RequestProfile | undefined
+  listSummaries(): RequestSummary[]
+  clear(): void
+  size(): number
 }

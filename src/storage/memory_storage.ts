@@ -1,9 +1,9 @@
-import type { RequestProfile, RequestSummary } from '../types.js'
+import type { DebugbarStorage, RequestProfile, RequestSummary } from '../types.js'
 
 /**
  * Bounded in-memory ring buffer storing recent request profiles.
  */
-export class MemoryStorage {
+export class MemoryStorage implements DebugbarStorage {
   private profiles = new Map<string, RequestProfile>()
   private order: string[] = []
 
@@ -51,6 +51,8 @@ export class MemoryStorage {
         logCount: p.logs.length,
         viewCount: p.views.length,
         mailCount: p.mails.length,
+        cacheCount: p.cache.length,
+        driveCount: p.drive.length,
         validationErrorCount: p.validation.count,
         hasException: Boolean(p.exception),
         routePattern: p.routePattern,

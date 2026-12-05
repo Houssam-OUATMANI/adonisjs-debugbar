@@ -48,5 +48,7 @@ export function defineConfig(config: Partial<DebugbarConfig> = {}): DebugbarConf
     captureSql: config.captureSql ?? true,
     captureEvents: config.captureEvents ?? true,
     injectHtml: config.injectHtml ?? true,
+    storage: config.storage ?? 'memory',
+    storagePath: config.storagePath ?? 'tmp/debugbar/requests.jsonl',
   }
 }

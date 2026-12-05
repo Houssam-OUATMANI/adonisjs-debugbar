@@ -7,6 +7,7 @@ import { Edge } from 'edge.js'
 import { Debugbar } from '../src/debugbar.js'
 import { hookEdgeInstance, hookEdgeView } from '../src/hooks/runtime_hooks.js'
 import DebugbarMiddleware from '../src/middleware/debugbar_middleware.js'
+import { FileStorage } from '../src/storage/file_storage.js'
 import { MemoryStorage } from '../src/storage/memory_storage.js'
 import { injectDebugbarIntoHtml, renderDebugbarHtml } from '../src/ui/render_script.js'
 import {
@@ -89,6 +90,8 @@ describe('MemoryStorage', () => {
       routes: [],
       views: [],
       mails: [],
+      cache: [],
+      drive: [],
       validation: { count: 0, source: 'none' as const, errors: [] },
       app: { nodeVersion: 'v24.0.0', env: 'test', platform: 'win32', uptimeSec: 1 },
     }
@@ -104,6 +107,55 @@ describe('MemoryStorage', () => {
       storage.listSummaries().map((s) => s.id),
       ['req-3', 'req-2']
     )
+  })
+})
+
+describe('FileStorage', () => {
+  it('persists profiles to JSONL across instances and clears cleanly', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adonis-debugbar-file-'))
+    try {
+      const filePath = join(dir, 'requests.jsonl')
+      const base = {
+        timestamp: Date.now(),
+        method: 'GET',
+        url: '/',
+        path: '/',
+        statusCode: 200,
+        durationMs: 12,
+        memory: { rss: 1, heapUsed: 1, heapTotal: 1, external: 0 },
+        request: { headers: {}, query: {}, params: {}, body: undefined },
+        response: { headers: {} },
+        sql: { queries: [], totalDurationMs: 0, duplicateCount: 0, slowCount: 0 },
+        session: { available: false, values: {}, flashMessages: {}, cookies: {} },
+        auth: { available: false, authenticated: false },
+        logs: [],
+        timeline: [],
+        events: [],
+        routes: [],
+        views: [],
+        mails: [],
+        cache: [],
+        drive: [],
+        validation: { count: 0, source: 'none' as const, errors: [] },
+        app: { nodeVersion: 'v24.0.0', env: 'test', platform: 'win32', uptimeSec: 1 },
+      }
+
+      const s1 = new FileStorage(filePath, 2)
+      s1.save({ ...base, id: 'f-1' })
+      s1.save({ ...base, id: 'f-2' })
+      s1.save({ ...base, id: 'f-3' })
+
+      // Reload from disk in a fresh FileStorage instance
+      const s2 = new FileStorage(filePath, 2)
+      assert.equal(s2.size(), 2)
+      assert.equal(s2.get('f-1'), undefined)
+      assert.equal(s2.latest()?.id, 'f-3')
+
+      s2.clear()
+      assert.equal(s2.size(), 0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -187,6 +239,9 @@ describe('Debugbar Engine & Collectors', () => {
       })
       debugbar.info('Fetched users', { count: 2, api_key: 'xyz' })
       debugbar.recordEvent('user:listed', { count: 2 })
+      debugbar.recordCache('hit', 'users:page:1', 'cache', { durationMs: 1.2, store: 'redis' })
+      debugbar.recordCache('command', 'GET session:1', 'redis', { durationMs: 0.8 })
+      debugbar.recordDrive('put', 'avatars/1.png', 's3', { sizeBytes: 4096, durationMs: 14 })
       debugbar.stopMeasure('render')
 
       return debugbar.finalizeRequest(fakeCtx, active, fakeRouter, 512)
@@ -202,6 +257,11 @@ describe('Debugbar Engine & Collectors', () => {
     assert.equal(profile.logs.length, 1)
     assert.equal(profile.logs[0].context?.api_key, '********')
     assert.equal(profile.events.length, 1)
+    assert.equal(profile.cache.length, 2)
+    assert.equal(profile.cache[0].operation, 'hit')
+    assert.equal(profile.cache[1].driver, 'redis')
+    assert.equal(profile.drive.length, 1)
+    assert.equal(profile.drive[0].disk, 's3')
     assert.equal(profile.routes[0].isCurrent, true)
     assert.equal(profile.validation.count, 2)
     assert.equal(profile.validation.source, 'flash')

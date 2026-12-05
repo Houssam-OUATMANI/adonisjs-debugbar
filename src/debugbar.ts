@@ -9,10 +9,14 @@ import {
   formatHandler,
 } from './collectors/context_collectors.js'
 import { RequestTracker, type ActiveRequestContext } from './context/request_tracker.js'
+import { FileStorage } from './storage/file_storage.js'
 import { MemoryStorage } from './storage/memory_storage.js'
 import { extractAppCaller } from './hooks/runtime_hooks.js'
 import type {
+  CacheEntry,
   DebugbarConfig,
+  DebugbarStorage,
+  DriveEntry,
   ExceptionData,
   LogLevel,
   RequestProfile,
@@ -30,7 +34,7 @@ import { hrtimeToMs, maskSensitiveData, normalizeSql } from './utils/mask.js'
  */
 export class Debugbar {
   readonly config: DebugbarConfig
-  readonly storage: MemoryStorage
+  readonly storage: DebugbarStorage
   readonly tracker: RequestTracker
 
   private emitterHooked = false
@@ -38,7 +42,13 @@ export class Debugbar {
 
   constructor(config: Partial<DebugbarConfig> = {}) {
     this.config = defineConfig(config)
-    this.storage = new MemoryStorage(this.config.maxRequests)
+    this.storage =
+      this.config.storage === 'file'
+        ? new FileStorage(
+            this.config.storagePath ?? 'tmp/debugbar/requests.jsonl',
+            this.config.maxRequests
+          )
+        : new MemoryStorage(this.config.maxRequests)
     this.tracker = new RequestTracker()
   }
 
@@ -83,6 +93,8 @@ export class Debugbar {
       events: [],
       views: [],
       mails: [],
+      cache: [],
+      drive: [],
       activeMeasures: new Map(),
       validationErrors: [],
     }
@@ -115,6 +127,17 @@ export class Debugbar {
       this.recordMail(payload, 'sent')
     })
 
+    // @adonisjs/cache & @adonisjs/redis events
+    emitter.on('cache:hit', (p: any) => this.recordCache('hit', p?.key ?? '', 'cache', p))
+    emitter.on('cache:miss', (p: any) => this.recordCache('miss', p?.key ?? '', 'cache', p))
+    emitter.on('cache:missed', (p: any) => this.recordCache('miss', p?.key ?? '', 'cache', p))
+    emitter.on('cache:written', (p: any) => this.recordCache('set', p?.key ?? '', 'cache', p))
+    emitter.on('cache:deleted', (p: any) => this.recordCache('delete', p?.key ?? '', 'cache', p))
+    emitter.on('cache:cleared', (p: any) => this.recordCache('clear', '*', 'cache', p))
+    emitter.on('redis:command', (p: any) =>
+      this.recordCache('command', p?.command ?? 'CMD', 'redis', p)
+    )
+
     if (this.config.captureEvents && typeof emitter.onAny === 'function') {
       emitter.onAny((event: any, payload: any) => {
         const name =
@@ -128,7 +151,9 @@ export class Debugbar {
           name === 'db:query' ||
           name === 'http:request_completed' ||
           name === 'mail:sending' ||
-          name === 'mail:sent'
+          name === 'mail:sent' ||
+          name.startsWith('cache:') ||
+          name === 'redis:command'
         ) {
           return
         }
@@ -418,6 +443,61 @@ export class Debugbar {
   }
 
   /**
+   * Records a Cache or Redis operation into the active request.
+   */
+  recordCache(
+    operation: CacheEntry['operation'],
+    key: string,
+    driver: CacheEntry['driver'] = 'cache',
+    meta?: { durationMs?: number; duration?: unknown; store?: string }
+  ): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    const durationMs =
+      typeof meta?.durationMs === 'number'
+        ? meta.durationMs
+        : meta?.duration !== undefined
+          ? hrtimeToMs(meta.duration)
+          : undefined
+
+    active.cache.push({
+      id: randomUUID(),
+      driver,
+      operation,
+      key: String(key),
+      durationMs,
+      store: meta?.store ? String(meta.store) : undefined,
+      timestamp: Date.now(),
+    })
+  }
+
+  /**
+   * Records a Drive / storage operation into the active request.
+   */
+  recordDrive(
+    operation: DriveEntry['operation'],
+    key: string,
+    disk = 'fs',
+    meta?: { sizeBytes?: number; durationMs?: number }
+  ): void {
+    if (!this.config.enabled) return
+    const active = this.tracker.getCurrent()
+    if (!active) return
+
+    active.drive.push({
+      id: randomUUID(),
+      disk,
+      operation,
+      key: String(key),
+      sizeBytes: meta?.sizeBytes,
+      durationMs: meta?.durationMs,
+      timestamp: Date.now(),
+    })
+  }
+
+  /**
    * Records validation errors manually or from an exception.
    */
   recordValidationErrors(
@@ -577,6 +657,8 @@ export class Debugbar {
       routes: collectRoutes(router, routePattern),
       views: active.views,
       mails: active.mails,
+      cache: active.cache,
+      drive: active.drive,
       validation: {
         count: validationErrors.length,
         source: validationSource,
@@ -607,6 +689,8 @@ export class Debugbar {
         logCount: profile.logs.length,
         viewCount: profile.views.length,
         mailCount: profile.mails.length,
+        cacheCount: profile.cache.length,
+        driveCount: profile.drive.length,
         validationErrorCount: profile.validation.count,
         hasException: Boolean(profile.exception),
         routePattern: profile.routePattern,

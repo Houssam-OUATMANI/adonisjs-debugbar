@@ -188,6 +188,8 @@ function createEmptyProfile(): RequestProfile {
     routes: [],
     views: [],
     mails: [],
+    cache: [],
+    drive: [],
     validation: { count: 0, source: 'none', errors: [] },
     app: {
       nodeVersion: process.version,

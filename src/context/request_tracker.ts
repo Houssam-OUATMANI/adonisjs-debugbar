@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
   ActiveMeasure,
+  CacheEntry,
+  DriveEntry,
   EventEntry,
   ExceptionData,
   LogEntry,
@@ -21,6 +23,8 @@ export interface ActiveRequestContext {
   events: EventEntry[]
   views: ViewEntry[]
   mails: MailEntry[]
+  cache: CacheEntry[]
+  drive: DriveEntry[]
   activeMeasures: Map<string, ActiveMeasure>
   validationErrors: ValidationErrorEntry[]
   validationSource?: 'exception' | 'flash' | 'manual'
