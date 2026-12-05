@@ -133,6 +133,34 @@ export function normalizeSql(sql: string): string {
 }
 
 /**
+ * Interpolates `?` or `$1, $2...` placeholders with bound parameters for copy-paste debugging.
+ */
+export function interpolateSql(sql: string, bindings: unknown[] = []): string {
+  if (!bindings.length) return sql
+
+  const formatVal = (v: unknown): string => {
+    if (v === null || v === undefined) return 'NULL'
+    if (typeof v === 'number' || typeof v === 'bigint') return String(v)
+    if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'
+    if (v instanceof Date) return `'${v.toISOString()}'`
+    if (typeof v === 'object') return `'${JSON.stringify(v).replace(/'/g, "''")}'`
+    return `'${String(v).replace(/'/g, "''")}'`
+  }
+
+  // Handle PostgreSQL $1, $2... placeholders
+  if (/\$\d+/.test(sql)) {
+    return sql.replace(/\$(\d+)/g, (match, idxStr) => {
+      const idx = Number(idxStr) - 1
+      return idx >= 0 && idx < bindings.length ? formatVal(bindings[idx]) : match
+    })
+  }
+
+  // Handle ? placeholders
+  let i = 0
+  return sql.replace(/\?/g, () => (i < bindings.length ? formatVal(bindings[i++]) : '?'))
+}
+
+/**
  * Converts Node hrtime tuples ([seconds, nanoseconds]) or numbers into milliseconds.
  */
 export function hrtimeToMs(duration: unknown): number {

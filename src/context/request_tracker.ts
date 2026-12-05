@@ -24,6 +24,12 @@ export interface ActiveRequestContext {
   activeMeasures: Map<string, ActiveMeasure>
   validationErrors: ValidationErrorEntry[]
   validationSource?: 'exception' | 'flash' | 'manual'
+  redirectedFrom?: {
+    id: string
+    method: string
+    path: string
+    statusCode: number
+  }
   exception?: ExceptionData
 }
 

@@ -34,11 +34,22 @@ export class Debugbar {
   readonly tracker: RequestTracker
 
   private emitterHooked = false
+  private streamListeners = new Set<(summary: RequestSummary) => void>()
 
   constructor(config: Partial<DebugbarConfig> = {}) {
     this.config = defineConfig(config)
     this.storage = new MemoryStorage(this.config.maxRequests)
     this.tracker = new RequestTracker()
+  }
+
+  /**
+   * Subscribes to newly finalized request summaries (used for SSE live stream).
+   */
+  subscribe(listener: (summary: RequestSummary) => void): () => void {
+    this.streamListeners.add(listener)
+    return () => {
+      this.streamListeners.delete(listener)
+    }
   }
 
   isEnabled(): boolean {
@@ -536,6 +547,7 @@ export class Debugbar {
       ip: ctx.request.ip(),
       contentType: contentTypeHeader ? String(contentTypeHeader) : undefined,
       responseSize,
+      redirectedFrom: active.redirectedFrom,
       memory: {
         rss: mem.rss,
         heapUsed: mem.heapUsed,
@@ -580,6 +592,34 @@ export class Debugbar {
     }
 
     this.storage.save(profile)
+
+    if (this.streamListeners.size > 0) {
+      const summary: RequestSummary = {
+        id: profile.id,
+        timestamp: profile.timestamp,
+        method: profile.method,
+        url: profile.url,
+        path: profile.path,
+        statusCode: profile.statusCode,
+        durationMs: profile.durationMs,
+        queryCount: profile.sql.queries.length,
+        duplicateQueryCount: profile.sql.duplicateCount,
+        logCount: profile.logs.length,
+        viewCount: profile.views.length,
+        mailCount: profile.mails.length,
+        validationErrorCount: profile.validation.count,
+        hasException: Boolean(profile.exception),
+        routePattern: profile.routePattern,
+      }
+      for (const listener of this.streamListeners) {
+        try {
+          listener(summary)
+        } catch {
+          // Ignore broken stream listeners
+        }
+      }
+    }
+
     return profile
   }
 

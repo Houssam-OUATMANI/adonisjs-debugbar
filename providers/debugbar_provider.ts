@@ -102,6 +102,68 @@ export default class DebugbarProvider {
       debugbar.clear()
       return response.json({ cleared: true })
     })
+
+    router.get(`${prefix}/api/stream`, async ({ request, response }) => {
+      const rawRes = response.response
+      rawRes.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      })
+      rawRes.write(': connected\n\n')
+
+      const unsubscribe = debugbar.subscribe((summary) => {
+        if (!rawRes.writableEnded) {
+          rawRes.write(`event: request\ndata: ${JSON.stringify(summary)}\n\n`)
+        }
+      })
+
+      const heartbeat = setInterval(() => {
+        if (!rawRes.writableEnded) {
+          rawRes.write(': ping\n\n')
+        }
+      }, 25_000)
+
+      await new Promise<void>((resolve) => {
+        request.request.on('close', () => {
+          clearInterval(heartbeat)
+          unsubscribe()
+          if (!rawRes.writableEnded) rawRes.end()
+          resolve()
+        })
+      })
+    })
+
+    router.get(`${prefix}/api/explain`, async ({ request, response }) => {
+      const { requestId, queryId } = request.qs()
+      if (!requestId || !queryId) {
+        return response.badRequest({ error: 'Missing requestId or queryId' })
+      }
+
+      const profile = debugbar.getProfile(String(requestId))
+      const query = profile?.sql.queries.find((q) => q.id === String(queryId))
+      if (!query) {
+        return response.notFound({ error: 'SQL query not found' })
+      }
+
+      if (!/^\s*select\b/i.test(query.sql)) {
+        return response.badRequest({ error: 'EXPLAIN is only supported for SELECT queries' })
+      }
+
+      try {
+        const db: any = await this.appService.container.make('lucid.db' as any)
+        const conn =
+          typeof db?.connection === 'function' ? db.connection(query.connection) : db
+        const result = await conn.rawQuery(`EXPLAIN ${query.sql}`, query.bindings ?? [])
+        const rows = result?.rows ?? result?.[0] ?? result
+        return response.json({ sql: `EXPLAIN ${query.sql}`, plan: rows })
+      } catch (err: any) {
+        return response.status(500).json({
+          error: err?.message ? String(err.message) : 'Failed to execute EXPLAIN',
+        })
+      }
+    })
   }
 }
 

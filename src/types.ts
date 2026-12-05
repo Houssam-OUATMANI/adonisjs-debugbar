@@ -200,6 +200,12 @@ export interface RequestProfile {
   ip?: string
   contentType?: string
   responseSize?: number
+  redirectedFrom?: {
+    id: string
+    method: string
+    path: string
+    statusCode: number
+  }
   memory: MemorySnapshot
   request: {
     headers: Record<string, unknown>

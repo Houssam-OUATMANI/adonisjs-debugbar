@@ -9,7 +9,12 @@ import { hookEdgeInstance, hookEdgeView } from '../src/hooks/runtime_hooks.js'
 import DebugbarMiddleware from '../src/middleware/debugbar_middleware.js'
 import { MemoryStorage } from '../src/storage/memory_storage.js'
 import { injectDebugbarIntoHtml, renderDebugbarHtml } from '../src/ui/render_script.js'
-import { hrtimeToMs, maskSensitiveData, normalizeSql } from '../src/utils/mask.js'
+import {
+  hrtimeToMs,
+  interpolateSql,
+  maskSensitiveData,
+  normalizeSql,
+} from '../src/utils/mask.js'
 
 describe('Utils: maskSensitiveData, normalizeSql, hrtimeToMs', () => {
   it('masks sensitive keys recursively and handles circular references', () => {
@@ -48,6 +53,17 @@ describe('Utils: maskSensitiveData, normalizeSql, hrtimeToMs', () => {
     assert.equal(hrtimeToMs([0, 12_500_000]), 12.5)
     assert.equal(hrtimeToMs(45.678), 45.68)
     assert.equal(hrtimeToMs(undefined), 0)
+  })
+
+  it('interpolates SQL ? and $n bindings safely', () => {
+    assert.equal(
+      interpolateSql('SELECT * FROM users WHERE id = ? AND active = ?', [42, true]),
+      'SELECT * FROM users WHERE id = 42 AND active = TRUE'
+    )
+    assert.equal(
+      interpolateSql("SELECT * FROM users WHERE email = $1 AND role = $2", ["o'brien@test.com", null]),
+      "SELECT * FROM users WHERE email = 'o''brien@test.com' AND role = NULL"
+    )
   })
 })
 
@@ -235,6 +251,9 @@ describe('UI Renderer & Middleware', () => {
     assert.ok(snippet.includes('m13.333 1.333'))
     assert.ok(snippet.includes("e.key === 'Escape'"))
     assert.ok(snippet.includes('hookKeyboard'))
+    assert.ok(snippet.includes('/api/stream'))
+    assert.ok(snippet.includes('Copy w/ Bindings'))
+    assert.ok(snippet.includes('data-explain-id'))
     assert.ok(!/[⏱🗄👤📋💾▾]/.test(snippet))
 
     const html = '<!doctype html><html><body><h1>Hello</h1></body></html>'
@@ -422,5 +441,91 @@ describe('UI Renderer & Middleware', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('tracks 302 redirects to the next GET request and notifies SSE subscribers', async () => {
+    const debugbar = new Debugbar({ enabled: true })
+    const middleware = new DebugbarMiddleware()
+    const streamed: string[] = []
+    const unsub = debugbar.subscribe((s) => streamed.push(`${s.method}:${s.path}:${s.statusCode}`))
+
+    // 1. POST /login -> 302 redirect
+    const postSetCookies: string[] = []
+    const postCtx = {
+      containerResolver: {
+        make: async (key: string) => (key === 'debugbar' ? debugbar : { toJSON: () => [] }),
+      },
+      request: {
+        method: () => 'POST',
+        url: () => '/login',
+        header: () => undefined,
+        headers: () => ({}),
+        qs: () => ({}),
+        params: () => ({}),
+        body: () => ({}),
+        ip: () => '127.0.0.1',
+        cookiesList: () => ({}),
+      },
+      response: {
+        content: undefined,
+        getBody: () => undefined,
+        getStatus: () => 302,
+        getHeaders: () => ({}),
+        getHeader: () => undefined,
+        header: (k: string, v: any) => {
+          if (k.toLowerCase() === 'set-cookie') {
+            postSetCookies.push(...(Array.isArray(v) ? v : [v]))
+          }
+        },
+        send: () => {},
+      },
+    } as any
+
+    await middleware.handle(postCtx, async () => {})
+    const redirectCookie = postSetCookies.find((c) => c.startsWith('__adonis_debugbar_redirect='))
+    assert.ok(redirectCookie)
+    const cookiePair = redirectCookie.split(';')[0]
+
+    // 2. Subsequent GET /dashboard carrying the redirect cookie
+    let getHtml = '<html><body>Dashboard</body></html>'
+    const getHeaders: Record<string, string> = {}
+    const getCtx = {
+      containerResolver: {
+        make: async (key: string) => (key === 'debugbar' ? debugbar : { toJSON: () => [] }),
+      },
+      request: {
+        method: () => 'GET',
+        url: () => '/dashboard',
+        header: (name: string) => (name.toLowerCase() === 'cookie' ? cookiePair : undefined),
+        headers: () => ({}),
+        qs: () => ({}),
+        params: () => ({}),
+        body: () => undefined,
+        ip: () => '127.0.0.1',
+        cookiesList: () => ({}),
+      },
+      response: {
+        content: [getHtml, true],
+        getBody: () => getHtml,
+        getStatus: () => 200,
+        getHeaders: () => ({}),
+        getHeader: () => undefined,
+        header: (k: string, v: string) => {
+          getHeaders[k] = v
+        },
+        send: (b: string) => {
+          getHtml = b
+        },
+      },
+    } as any
+
+    await middleware.handle(getCtx, async () => {})
+    unsub()
+
+    const getProfile = debugbar.getProfile(getHeaders['X-Debugbar-Id'])!
+    assert.equal(getProfile.redirectedFrom?.method, 'POST')
+    assert.equal(getProfile.redirectedFrom?.path, '/login')
+    assert.equal(getProfile.redirectedFrom?.statusCode, 302)
+    assert.deepEqual(streamed, ['POST:/login:302', 'GET:/dashboard:200'])
   })
 })

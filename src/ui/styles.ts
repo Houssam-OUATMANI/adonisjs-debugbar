@@ -514,4 +514,26 @@ export const DEBUGBAR_STYLES = `
   text-align: center;
   color: var(--adb-text-dim);
 }
+
+.adb-redirect-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--adb-indigo-soft);
+  border: 1px solid rgba(89, 67, 255, 0.35);
+  border-radius: 9px;
+  font-size: 11.5px;
+}
+
+.adb-live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--adb-green);
+  box-shadow: 0 0 8px var(--adb-green);
+}
 `
