@@ -1,9 +1,17 @@
 {
   "name": "@browdacode/adonisjs-debugbar",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A Nuxt-inspired, AdonisJS-themed debug bar & profiler for AdonisJS 7 with SQL, Edge, Auth, Session, Validation, Cache, Routes, Logs, Timeline, and SSE Live Stream",
   "author": "Houssam OUATMANI",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Houssam-OUATMANI/adonisjs-debugbar.git"
+  },
+  "homepage": "https://github.com/Houssam-OUATMANI/adonisjs-debugbar#readme",
+  "bugs": {
+    "url": "https://github.com/Houssam-OUATMANI/adonisjs-debugbar/issues"
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -53,7 +61,6 @@
     "sql",
     "lucid"
   ],
-  "license": "MIT",
   "engines": {
     "node": ">=24.0.0"
   },
