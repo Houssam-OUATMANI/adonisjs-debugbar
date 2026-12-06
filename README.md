@@ -178,7 +178,6 @@ When enabled, the provider registers the following routes under `routePrefix` (d
 npm run typecheck
 npm run build
 npm test
-npm publish --access public
 ```
 
 ---
